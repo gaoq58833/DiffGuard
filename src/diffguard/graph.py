@@ -83,6 +83,7 @@ async def run_graph(
         stats=state.get("stats", {}),
         trace=state.get("trace", []),
         summary=state.get("summary", ""),
+        summary_source=state.get("summary_source", "fallback"),
     )
 
 

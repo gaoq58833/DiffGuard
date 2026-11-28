@@ -51,7 +51,12 @@ class Verdict(str, Enum):
 
 
 class Issue(BaseModel):
-    """一条审查结论。file + start_line + rule_id 是全局去重键。"""
+    """一条审查结论。
+
+    两个层级的位置键：
+    - location_key（file + start_line）用于跨来源合并，规则命中优先；
+    - dedup_key（再加 rule_id）用于同一来源内区分不同规则。
+    """
 
     rule_id: str
     category: Category
@@ -66,7 +71,13 @@ class Issue(BaseModel):
     evidence: str | None = None
 
     @property
+    def location_key(self) -> tuple[str, int]:
+        """文件 + 起始行。同一位置上规则与模型的判断视为同一个问题。"""
+        return (self.file, self.start_line)
+
+    @property
     def dedup_key(self) -> tuple[str, int, str]:
+        """同来源内的完整身份：同一行上不同的规则各自成立。"""
         return (self.file, self.start_line, self.rule_id)
 
     @property
@@ -96,4 +107,7 @@ class ReviewReport(BaseModel):
     issues: list[Issue] = Field(default_factory=list)
     stats: dict[str, int] = Field(default_factory=dict)
     trace: list[TraceEvent] = Field(default_factory=list)
-    summary: str = ""  # 汇总 Agent 生成的用户评论
+    summary: str = ""  # 汇总节点生成的用户评论
+    # 评语来源：llm=模型写；fallback=无模型/调用失败/空响应，代码拼；
+    # fallback_rejected=模型写了与结论相反的表述，已丢弃改用代码摘要。
+    summary_source: Literal["llm", "fallback", "fallback_rejected"] = "fallback"

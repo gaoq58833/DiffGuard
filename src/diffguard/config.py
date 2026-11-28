@@ -3,7 +3,7 @@
 优先级：环境变量 > config/models.yaml > 代码默认值。
 环境变量命名规则：DIFFGUARD__<SECTION>__<FIELD>，例如
   DIFFGUARD__MODELS__STYLE__NAME=qwen3.8-flash
-  DIFFGUARD__BUDGET__PER_PR_TOKEN_BUDGET=30000
+  DIFFGUARD__BUDGET__PER_AGENT_CONTEXT_TOKENS=6000
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ class ModelConfig(BaseModel):
     temperature: float = 0.0
     max_tokens: int = 2048
     timeout_seconds: int = 60
+    # 思考型模型在 function_calling 模式下可能把预算耗在思考上、最终不发起 tool call。
+    # 关闭后 plus 的空响应率从"间歇失败"降到 0，延迟也降一半以上。
+    enable_thinking: bool = True
 
 
 class ProviderConfig(BaseModel):
@@ -37,7 +40,6 @@ class ProviderConfig(BaseModel):
 
 class BudgetConfig(BaseModel):
     per_agent_context_tokens: int = 8000
-    per_pr_token_budget: int = 50000
     task_timeout_seconds: int = 300
 
 
@@ -45,14 +47,7 @@ class ServiceConfig(BaseModel):
     max_concurrent_reviews: int = 4
 
 
-class LimitsConfig(BaseModel):
-    max_reflection_iterations: int = 1
-    max_tool_calls_per_task: int = 10
-    max_same_tool_retries: int = 2
-
-
 class RuleConfig(BaseModel):
-    hunk_context_lines: int = 20
     complexity_threshold: int = 10
     target_line_only: bool = True
 
@@ -66,7 +61,6 @@ class Settings(BaseModel):
     models: dict[str, ModelConfig]
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     service: ServiceConfig = Field(default_factory=ServiceConfig)
-    limits: LimitsConfig = Field(default_factory=LimitsConfig)
     rules: RuleConfig = Field(default_factory=RuleConfig)
     verdict: VerdictConfig = Field(default_factory=VerdictConfig)
 

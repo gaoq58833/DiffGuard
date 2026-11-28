@@ -44,7 +44,7 @@ uv run diffguard review --diff tests/fixtures/sample.patch --title "feat: 按 ui
 进程退出码为 `2`。跑单测：
 
 ```powershell
-uv run pytest        # 36 passed
+uv run pytest        # 60 passed
 ```
 
 也可以起 HTTP 服务：
@@ -79,7 +79,7 @@ git diff origin/main...HEAD | uv run diffguard review --diff -
 
 退出码：`0` 放行或评论，`2` 阻断。CI 里不需要额外解析输出。
 
-JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`、`stats`、`trace`、`summary`（汇总 Agent 生成的用户评论）。
+JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`、`stats`、`trace`、`summary`（汇总节点生成的用户评论）、`summary_source`（`llm` / `fallback` / `fallback_rejected`，标明评语由谁产出）。
 
 ## HTTP 服务
 
@@ -155,7 +155,7 @@ parse_diff ──→ static_scan ──→ supervisor
 | 3 派发 | `supervisor` | 决定派发名单（当前恒为三路） | `dispatch` |
 | 4 复核 | 三个专家并行 | 排序、裁剪、脱敏后交给模型，产出问题 + 建议 | `issues`、`expert_results` |
 | 5 屏障 | — | 等全部分支完成，按 reducer 归并 | — |
-| 6 汇总 | `aggregate` | 去重、排序、定级、统计，并生成用户评论 | `final_issues`、`final_verdict`、`stats`、`summary` |
+| 6 汇总 | `aggregate` | 去重、排序、定级、统计，并生成用户评论 | `final_issues`、`final_verdict`、`stats`、`summary`、`summary_source` |
 | 7 输出 | `report` | Markdown 或 JSON；退出码 0 放行、2 阻断、1 错误 | — |
 
 异步边界：专家节点是 `async def`，等模型返回时不占线程；`parse_diff` 与静态扫描是 CPU 型工作，放在 `asyncio.to_thread` 里；`aggregate` 也为异步节点——`verdict` 由代码计算，评论文字调用模型生成，模型不可用时降级为代码摘要。
@@ -190,6 +190,7 @@ parse_diff ──→ static_scan ──→ supervisor
 | 轨迹 | `trace` | `list[TraceEvent]` | 追加（`operator.add`） | 所有节点 |
 | 出口 | `stats` | `dict[str, int]` | 覆盖写一次 | **仅** `aggregate` |
 | 出口 | `summary` | `str` | 覆盖写一次 | **仅** `aggregate` |
+| 出口 | `summary_source` | `str` | 覆盖写一次 | **仅** `aggregate` |
 
 两条不变式：
 
@@ -212,10 +213,32 @@ parse_diff ──→ static_scan ──→ supervisor
 
 ## 去重与归并
 
-规则和专家可能对同一个问题各报一条，汇总阶段按 `(文件, 起始行, 规则标识)` 去重：
+规则和专家可能对同一个问题各报一条，汇总阶段按 `(文件, 起始行)` 归并，规则命中优先：
 
-- **键相同**：保留规则那条。规则是确定性判定，同一份 diff 每次结果一致；模型只是拿到 diff 后的二次筛查。
-- **对不上就不合并**：规则标识不同就按独立问题保留，不做任何位置猜测。
+- **同一行上规则已命中**：模型在该行的发现整条丢弃。规则是确定性判定，同一份 diff 每次结果一致；模型只是拿到 diff 后的二次筛查。
+- **规则之间按 `(文件, 起始行, rule_id)` 区分**：同一行上两条不同的规则各自成立，都保留，不因位置相同被合并。
+- **模型之间同位置**：取置信度高的那条，平手保留先到的。
+- **位置不同就不合并**，不做邻近行猜测。
+
+为什么不再拿 `rule_id` 当键：候选清单确实进了上下文（`build_context` 末尾会附上本类别的候选，含 `rule_id`），模型也确实会复用——同一行、同一维度、判断一致时实测 3/3 都填回了候选的标识。但复用只在很窄的条件下成立：
+
+| 条件 | 不成立时的后果 |
+| --- | --- |
+| 候选与模型同类别 | `build_context` 只喂本类别候选，跨维度的 `rule_id` 模型根本看不到 |
+| 行号精确照抄 | 键里含行号，复用成功但写成 5 而非 6，照样撞不上 |
+| 模型遵守命名约定 | 提示词要求了，但没有机制强制 |
+
+第一条是主因。实测用例 `05_blocking_io`，同一行 `requests.get(...)`（第 4 行）被三路同时报出：
+
+```
+perf      PERF_BLOCKING_IO_IN_ASYNC  app/notify.py:4   ← 有候选，复用了
+security  SEC_LLM_FINDING            app/notify.py:4   ← 本类别无候选，只能自己命名
+style     STY_LLM_FINDING            app/notify.py:4   ← 同上
+```
+
+同一个问题，三个 `rule_id`。按 `rule_id` 去重算出来三个键，三条全留；改成按位置后只剩一条。也就是说，`rule_id` 能否撞上取决于“候选是不是同类、行号抄得准不准、模型守不守约定”，这三件都不由代码控制，都在模型手里。
+
+代价是模型若真在同一行发现了规则漏掉的**另一个**问题，这条会被吞掉。这是有意的取舍——模型只拿到 diff 片段，在同一行上复述已有问题的概率远高于发现新问题。被吞掉的条数记进 `stats.suppressed_llm`，不静默丢失。
 
 `rule_id` 的取值规则：
 
@@ -228,7 +251,7 @@ parse_diff ──→ static_scan ──→ supervisor
 
 最后一行是有意的：模型报告规则库没覆盖的真实问题时，保留它自己的命名，报告里能看出具体风险类型。代价是这个 ID 游离在预定义集合之外，统计时会表现为只出现一次的条目。
 
-方向是宁可多报一条重复，也不在不确定时删掉一条。
+去重键不再包含 `rule_id` 之后，模型写什么名字都不影响是否被合并——它只影响报告里显示成什么。命名的可读性归命名，重复消除归位置。
 
 ## 内置规则
 
@@ -261,18 +284,17 @@ parse_diff ──→ static_scan ──→ supervisor
 | --- | --- | --- | --- |
 | `DASHSCOPE_API_KEY` | 否 | — | 百炼密钥；缺失时只跑规则 |
 | `DIFFGUARD_CONFIG` | 否 | `config/models.yaml` | 配置文件路径 |
-| `DIFFGUARD__<分组>__<字段>` | 否 | — | 覆盖任意 YAML 节点，如 `DIFFGUARD__BUDGET__PER_PR_TOKEN_BUDGET=30000` |
+| `DIFFGUARD__<分组>__<字段>` | 否 | — | 覆盖任意 YAML 节点，如 `DIFFGUARD__RULES__COMPLEXITY_THRESHOLD=8` |
 
 常用参数：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `budget.per_agent_context_tokens` | `8000` | 单个专家的上下文上限，超出即裁剪代码块 |
-| `budget.per_pr_token_budget` | `50000` | 单任务上限，超限降级为仅规则审查 |
 | `budget.task_timeout_seconds` | `300` | 任务超时（秒），超时服务层返回 504 |
 | `service.max_concurrent_reviews` | `4` | 服务层同时运行的审查数，超出排队 |
 | `rules.complexity_threshold` | `10` | 圈复杂度阈值 |
-| `rules.hunk_context_lines` | `20` | AST 分析使用的上下文行数 |
+| `rules.target_line_only` | `true` | 只对新增行报问题；设为 `false` 时连上下文行一起报 |
 
 优先级：环境变量 > `config/models.yaml` > 代码默认值。
 
@@ -294,8 +316,9 @@ src/diffguard/
   nodes/aggregate.py    去重、定级、统计、生成用户评论
   tools/                diff 解析、规则库、AST 扫描、脱敏
   prompts/              三份专家系统提示 + 汇总评论提示（aggregate.md）
-config/models.yaml  模型 ID、三层预算、阈值
+config/models.yaml  模型 ID、预算与阈值
 tests/              单测与 fixture
+eval/               标注集（9 用例）与评测脚本
 ```
 
 ## 接入 CI
@@ -317,13 +340,55 @@ tests/              单测与 fixture
 | 报告里出现 `<REDACTED>` | diff 含密钥，脱敏生效 | 预期行为，原文不会外发 |
 | 本地退出码是 2 但 CI 没红 | 命令链吞了退出码 | 去掉 `\|\| true` 一类的兜底 |
 | 改了 `config/models.yaml` 不生效 | 同名环境变量优先级更高 | 用 `DIFFGUARD__...` 统一覆盖，或先清空变量 |
+| 专家 `status=error`，note 为「空响应」 | 思考型模型把预算耗在思考上，最终没发起 tool call | 给该模型设 `enable_thinking: false`（`qwen3.7-plus` 必设） |
+
+## 评测
+
+`eval/` 是标注集与评测脚本，9 个用例都是「单文件小改动 + 预期问题」。
+
+| 类型 | 用例 | 规则能否抓到 |
+| --- | --- | --- |
+| 规则可抓 | 01 SQL 注入、02 硬编码密钥、04 N+1、05 阻塞 IO、06 圈复杂度 | 能 |
+| 规则盲区 | 08 明文密码写日志、09 静默吞异常 | 不能 |
+| 设计边界 | 07 权限绕过 | 不能（`security.md` 明确不判越权） |
+| 误报测试 | 03 干净代码 | 应当全空 |
+
+```bash
+uv run python eval/run_eval.py              # LLM 链路 + 规则基线
+uv run python eval/run_eval.py --rules-only # 只跑规则
+```
+
+每次运行都会在 `eval/results/` 下写一个带时间戳的 JSON，作为基线快照的 `eval/results/baseline.json` 入库，其余时间戳文件在 `.gitignore` 中忽略，避免每次跑完都产生工作区噪音。
+
+指标口径：
+
+- **召回**：标注问题中，被报告以「同文件 + 行号 ±2 + 同类别」命中的比例
+- **精确**：命中 /（命中 + 未匹配）；未匹配含两类——纯噪音，以及同一问题在相邻行被重复上报（位置键只折叠同一行）
+- **结论一致**：`verdict` 与标注一致
+- **幻觉率**：被 `_is_grounded` 丢弃的条数 / 模型产出的总条数
+- **降级率**：三个专家中 `status=error` 的比例
+
+2026-11-28 基线（`qwen3.7-max` / `qwen3.8-flash` / `qwen3.7-plus`，均关闭思考）：
+
+| 指标 | 规则基线 | LLM 链路 |
+| --- | --- | --- |
+| 召回 | 0.625 | **0.875** |
+| 精确 | 1.000 | 0.438 |
+| 结论一致 | 0.667 | **0.889** |
+| 幻觉率 | — | 0.000 |
+| 专家降级率 | — | 0.000 |
+| 平均耗时 | 7 ms | 7.4 s |
+
+LLM 的增量集中在两个规则盲区：明文密码入日志（判 P1，block）、静默吞异常（判 P2，comment）。代价是 16 条报告里 9 条未匹配标注，基本来自 `style` 的 P2/P3 噪音。
+
+去重按位置归并之前，同样的评测集是「精确 0.304 / 结论一致 0.778」，未匹配里有一半是不同维度的专家在同一行重复报同一个问题（三个 `rule_id` 对应同一行代码）；那条把 `async` 里 `requests.get` 判成 P1 的有害误报，也是靠归并到规则命中那一行消掉的（`stats.suppressed_llm` 记了 3 条）。
 
 ## 限制
 
 - M1 只做单轮审查，不做跨文件数据流分析。
-- `verdict` 始终是确定性代码计算；用户评论（`summary`）由模型生成，模型失败时降级为代码摘要，不影响结论。
+- `verdict` 始终是确定性代码计算；用户评论（`summary`）由模型生成，模型失败时降级为代码摘要，不影响结论。评语里若出现与结论相反的表态（`block` 时说"可以合并"、`pass` 时说"必须阻断"），会被词表护栏丢弃并降级，`summary_source` 标记为 `fallback_rejected`。
 - 专家对静态候选的「否定」不会移除该条命中：候选在 `static_scan` 阶段已写入 `issues`。
-- 去重只看 `(文件, 行号, 规则标识)`：模型认不出规则名而写兜底标识时，同一位置会出现规则命中与模型发现两条（多报，不漏报）。
+- 去重按 `(文件, 行号)` 归并：模型在规则已命中的行上再报一条会被丢弃，被丢弃条数见 `stats.suppressed_llm`。若同一行真有两个不同问题，模型那条救不回来——只能靠规则自身覆盖同一行上的第二个问题。
 - 服务层只有并发限流，没有鉴权，只应监听内网或置于反向代理之后。
 - 评测集与门禁指标在 M2 补齐。
 

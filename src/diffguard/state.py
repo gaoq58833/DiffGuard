@@ -39,4 +39,5 @@ class PRReviewState(TypedDict, total=False):
 
     # 出口：仅汇总节点写入
     stats: dict[str, int]
-    summary: str  # 汇总 Agent 生成的用户评论；verdict 仍由代码计算
+    summary: str  # 汇总节点生成的用户评论；verdict 仍由代码计算
+    summary_source: str  # llm / fallback / fallback_rejected，标明评语由谁产出

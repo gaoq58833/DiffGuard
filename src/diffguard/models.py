@@ -25,6 +25,10 @@ class ModelFactory:
             return None
         if agent not in self._cache:
             cfg = self._settings.model(agent)
+            extra: dict = {}
+            if not cfg.enable_thinking:
+                # 百炼 Qwen3 系列默认开启思考；思考会挤占 structured output 的 tool call。
+                extra["extra_body"] = {"enable_thinking": False}
             self._cache[agent] = ChatOpenAI(
                 model=cfg.name,
                 temperature=cfg.temperature,
@@ -32,5 +36,6 @@ class ModelFactory:
                 base_url=self._settings.provider.base_url,
                 api_key=self._settings.provider.api_key,
                 timeout=cfg.timeout_seconds,
+                **extra,
             )
         return self._cache[agent]

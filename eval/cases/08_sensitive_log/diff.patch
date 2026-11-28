@@ -1,0 +1,11 @@
+diff --git a/app/log.py b/app/log.py
+index 1234567..2345678 100644
+--- a/app/log.py
++++ b/app/log.py
+@@ -1,4 +1,5 @@
+ import logging
+ 
+ def login(user, password):
+-    return True
++    logging.info("login user=%s pwd=%s", user.email, password)
++    return True

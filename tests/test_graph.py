@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 
 from diffguard.graph import review
-from diffguard.nodes.aggregate import dedupe
+from diffguard.nodes.aggregate import _dedupe_with_stats, dedupe
 from diffguard.nodes.experts import ExpertFinding, _resolve_rule_id
 from diffguard.report import decide_verdict
 from diffguard.schemas import Issue, Severity, Verdict
@@ -94,6 +94,57 @@ def test_dedupe_keeps_generic_finding_without_rule_hit():
     result = dedupe([_issue("SEC_LLM_FINDING", 4, Severity.P2, source="llm")])
     assert len(result) == 1
     assert result[0].rule_id == "SEC_LLM_FINDING"
+
+
+def test_dedupe_folds_llm_finding_into_rule_hit_at_same_line():
+    """模型写 *_LLM_FINDING 而非复用候选 rule_id，也要按位置合并掉。"""
+    issues = [
+        _issue("SEC_SQL_INJECTION", 6, Severity.P0),
+        _issue("SEC_LLM_FINDING", 6, Severity.P2, source="llm"),
+    ]
+    result = dedupe(issues)
+    assert len(result) == 1
+    assert result[0].rule_id == "SEC_SQL_INJECTION"
+    assert result[0].source == "rule"
+
+
+def test_dedupe_folds_llm_regardless_of_input_order():
+    issues = [
+        _issue("PERF_LLM_FINDING", 4, Severity.P1, confidence=0.9, source="llm"),
+        _issue("PERF_BLOCKING_IO_IN_ASYNC", 4, Severity.P2, category="perf"),
+    ]
+    result = dedupe(issues)
+    assert len(result) == 1
+    assert result[0].rule_id == "PERF_BLOCKING_IO_IN_ASYNC"
+
+
+def test_dedupe_keeps_distinct_rules_on_same_line():
+    """同一行上两条不同的规则各自成立，不能被位置合并吞掉。"""
+    issues = [
+        _issue("SEC_EVAL_EXEC", 4, Severity.P1),
+        _issue("SEC_PATH_TRAVERSAL", 4, Severity.P1),
+    ]
+    assert len(dedupe(issues)) == 2
+
+
+def test_dedupe_keeps_llm_findings_on_different_lines():
+    issues = [
+        _issue("SEC_SQL_INJECTION", 6, Severity.P0),
+        _issue("SEC_LLM_FINDING", 7, Severity.P2, source="llm"),
+    ]
+    assert len(dedupe(issues)) == 2
+
+
+def test_dedupe_counts_suppressed_llm():
+    issues = [
+        _issue("SEC_SQL_INJECTION", 6, Severity.P0),
+        _issue("SEC_LLM_FINDING", 6, Severity.P2, source="llm"),
+        _issue("STY_LLM_FINDING", 6, Severity.P3, source="llm"),
+        _issue("SEC_LLM_FINDING", 8, Severity.P2, source="llm"),
+    ]
+    final, suppressed = _dedupe_with_stats(issues)
+    assert len(final) == 2  # 规则那条 + 第 8 行的模型发现
+    assert suppressed == 2
 
 
 def _finding(rule_id: str, line: int = 4) -> ExpertFinding:

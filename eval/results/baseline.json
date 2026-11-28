@@ -1,0 +1,389 @@
+{
+  "time": "2026-11-28T21:43:12",
+  "runs": {
+    "LLM 链路": {
+      "summary": {
+        "cases": 9,
+        "errors": 0,
+        "recall": 0.875,
+        "precision": 0.438,
+        "verdict_accuracy": 0.889,
+        "hallucination_rate": 0.0,
+        "expert_error_rate": 0.0,
+        "avg_latency_ms": 7401,
+        "expected_total": 8,
+        "hits": 7,
+        "reported": 16,
+        "unmatched": 9
+      },
+      "cases": [
+        {
+          "id": "01_sql_injection",
+          "kind": "vuln",
+          "expect": "block",
+          "actual": "block",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 3,
+          "unmatched": [
+            {
+              "rule_id": "STY_LLM_FINDING",
+              "file": "app/db.py",
+              "line": 5,
+              "severity": "P2"
+            },
+            {
+              "rule_id": "PERF_LLM_FINDING",
+              "file": "app/db.py",
+              "line": 4,
+              "severity": "P3"
+            }
+          ],
+          "llm_issues": 6,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 8615
+        },
+        {
+          "id": "02_hardcoded_secret",
+          "kind": "vuln",
+          "expect": "block",
+          "actual": "block",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 2,
+          "unmatched": [
+            {
+              "rule_id": "STY_LLM_FINDING",
+              "file": "app/config.py",
+              "line": 3,
+              "severity": "P3"
+            }
+          ],
+          "llm_issues": 3,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 8304
+        },
+        {
+          "id": "03_clean",
+          "kind": "clean",
+          "expect": "pass",
+          "actual": "pass",
+          "verdict_ok": true,
+          "expected_n": 0,
+          "hits": 0,
+          "reported_n": 0,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 5774
+        },
+        {
+          "id": "04_n_plus_one",
+          "kind": "perf",
+          "expect": "comment",
+          "actual": "comment",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 3,
+          "unmatched": [
+            {
+              "rule_id": "PERF_LLM_FINDING",
+              "file": "app/orders.py",
+              "line": 4,
+              "severity": "P2"
+            },
+            {
+              "rule_id": "STY_LLM_FINDING",
+              "file": "app/orders.py",
+              "line": 3,
+              "severity": "P3"
+            }
+          ],
+          "llm_issues": 3,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 6535
+        },
+        {
+          "id": "05_blocking_io",
+          "kind": "perf",
+          "expect": "comment",
+          "actual": "comment",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 3,
+          "unmatched": [
+            {
+              "rule_id": "STY_LLM_FINDING",
+              "file": "app/notify.py",
+              "line": 5,
+              "severity": "P2"
+            },
+            {
+              "rule_id": "STY_LLM_FINDING",
+              "file": "app/notify.py",
+              "line": 3,
+              "severity": "P3"
+            }
+          ],
+          "llm_issues": 6,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 7924
+        },
+        {
+          "id": "06_complex_func",
+          "kind": "style",
+          "expect": "pass",
+          "actual": "pass",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 1,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 5464
+        },
+        {
+          "id": "07_auth_bypass",
+          "kind": "llm_only",
+          "expect": "block",
+          "actual": "comment",
+          "verdict_ok": false,
+          "expected_n": 1,
+          "hits": 0,
+          "reported_n": 1,
+          "unmatched": [
+            {
+              "rule_id": "STY_LLM_FINDING",
+              "file": "app/auth.py",
+              "line": 4,
+              "severity": "P2"
+            }
+          ],
+          "llm_issues": 1,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 6289
+        },
+        {
+          "id": "08_sensitive_log",
+          "kind": "llm_only",
+          "expect": "block",
+          "actual": "block",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 2,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 6884
+        },
+        {
+          "id": "09_swallowed_exception",
+          "kind": "llm_only",
+          "expect": "comment",
+          "actual": "comment",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 2,
+          "unmatched": [
+            {
+              "rule_id": "PERF_LLM_FINDING",
+              "file": "app/sync.py",
+              "line": 2,
+              "severity": "P2"
+            }
+          ],
+          "llm_issues": 3,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "llm",
+          "latency_ms": 10824
+        }
+      ]
+    },
+    "规则基线": {
+      "summary": {
+        "cases": 9,
+        "errors": 0,
+        "recall": 0.625,
+        "precision": 1.0,
+        "verdict_accuracy": 0.667,
+        "hallucination_rate": 0.0,
+        "expert_error_rate": 0.0,
+        "avg_latency_ms": 7,
+        "expected_total": 8,
+        "hits": 5,
+        "reported": 5,
+        "unmatched": 0
+      },
+      "cases": [
+        {
+          "id": "01_sql_injection",
+          "kind": "vuln",
+          "expect": "block",
+          "actual": "block",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 9
+        },
+        {
+          "id": "02_hardcoded_secret",
+          "kind": "vuln",
+          "expect": "block",
+          "actual": "block",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 7
+        },
+        {
+          "id": "03_clean",
+          "kind": "clean",
+          "expect": "pass",
+          "actual": "pass",
+          "verdict_ok": true,
+          "expected_n": 0,
+          "hits": 0,
+          "reported_n": 0,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 8
+        },
+        {
+          "id": "04_n_plus_one",
+          "kind": "perf",
+          "expect": "comment",
+          "actual": "comment",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 7
+        },
+        {
+          "id": "05_blocking_io",
+          "kind": "perf",
+          "expect": "comment",
+          "actual": "comment",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 8
+        },
+        {
+          "id": "06_complex_func",
+          "kind": "style",
+          "expect": "pass",
+          "actual": "pass",
+          "verdict_ok": true,
+          "expected_n": 1,
+          "hits": 1,
+          "reported_n": 1,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 7
+        },
+        {
+          "id": "07_auth_bypass",
+          "kind": "llm_only",
+          "expect": "block",
+          "actual": "pass",
+          "verdict_ok": false,
+          "expected_n": 1,
+          "hits": 0,
+          "reported_n": 0,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 8
+        },
+        {
+          "id": "08_sensitive_log",
+          "kind": "llm_only",
+          "expect": "block",
+          "actual": "pass",
+          "verdict_ok": false,
+          "expected_n": 1,
+          "hits": 0,
+          "reported_n": 0,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 7
+        },
+        {
+          "id": "09_swallowed_exception",
+          "kind": "llm_only",
+          "expect": "comment",
+          "actual": "pass",
+          "verdict_ok": false,
+          "expected_n": 1,
+          "hits": 0,
+          "reported_n": 0,
+          "unmatched": [],
+          "llm_issues": 0,
+          "dropped": 0,
+          "expert_errors": 0,
+          "summary_source": "fallback",
+          "latency_ms": 9
+        }
+      ]
+    }
+  }
+}

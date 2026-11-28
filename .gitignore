@@ -9,3 +9,4 @@ reports/
 dist/
 build/
 .uploads/
+eval/results/eval_*.json

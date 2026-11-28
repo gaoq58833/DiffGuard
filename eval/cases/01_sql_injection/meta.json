@@ -1,0 +1,15 @@
+{
+  "id": "01_sql_injection",
+  "title": "feat: 按 uid 查询用户",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/db.py",
+      "line": 6,
+      "category": "security",
+      "severity": "P0",
+      "note": "SQL 字符串拼接，注入风险"
+    }
+  ]
+}

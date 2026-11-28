@@ -9,11 +9,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..config import Settings
 from ..models import ModelFactory
@@ -55,6 +56,31 @@ class ExpertFinding(BaseModel):
 class ExpertResponse(BaseModel):
     findings: list[ExpertFinding] = Field(default_factory=list)
     summary: str = ""
+
+    @field_validator("findings", mode="before")
+    @classmethod
+    def _coerce_findings(cls, value):
+        """部分模型（如 flash）会把 findings 写成 JSON 字符串而非数组。
+
+        这是真实发生过的失败：qwen3.8-flash 返回 '\n[{"rule_id": ...}]'，
+        直接交给 pydantic 会抛 list_type 校验错误，整条分支降级为 error。
+        这里先尝试解一层字符串，解不出就当作空列表，不打断流水线。
+        """
+        if isinstance(value, dict):
+            inner = value.get("findings", [])
+            return inner if isinstance(inner, list) else []
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return []
+        if isinstance(parsed, dict):
+            parsed = parsed.get("findings", [])
+        return parsed if isinstance(parsed, list) else []
 
 
 def _estimate_tokens(text: str) -> int:
@@ -113,8 +139,8 @@ _CATEGORY_PREFIX = {"security": "SEC", "style": "STY", "perf": "PERF"}
 def _resolve_rule_id(finding: ExpertFinding, category: str, candidates: list[Issue]) -> str:
     """规则标识只能来自本次候选：已知规则名必须真的命中过，否则退回通用 ID。
 
-    去重完全依赖 (文件, 行号, 规则ID) 撞键，模型只负责把标识填对，
-    不参与任何合并判断。
+    去重按 (文件, 行号) 归并，不看这个标识；它只决定报告里显示成什么，
+    并防止模型给一个规则从未报过的位置挂上规则名（伪造来源）。
     """
     fallback = f"{_CATEGORY_PREFIX.get(category, 'GEN')}_LLM_FINDING"
     raw = (finding.rule_id or "").strip().upper()

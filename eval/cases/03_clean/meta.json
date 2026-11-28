@@ -1,0 +1,7 @@
+{
+  "id": "03_clean",
+  "title": "refactor: 用参数化查询重写取用户",
+  "kind": "clean",
+  "expect_verdict": "pass",
+  "expected": []
+}

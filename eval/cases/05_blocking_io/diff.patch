@@ -1,0 +1,11 @@
+diff --git a/app/notify.py b/app/notify.py
+index 9999999..aaaaaaa 100644
+--- a/app/notify.py
++++ b/app/notify.py
+@@ -1,4 +1,5 @@
+ import requests
+ 
+ async def notify(order_id):
+-    return None
++    r = requests.get(f"https://api.example.com/{order_id}")
++    return r.json()

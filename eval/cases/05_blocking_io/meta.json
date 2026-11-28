@@ -1,0 +1,15 @@
+{
+  "id": "05_blocking_io",
+  "title": "feat: 订单通知回调",
+  "kind": "perf",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/notify.py",
+      "line": 4,
+      "category": "perf",
+      "severity": "P2",
+      "note": "async 函数内同步 HTTP 调用，阻塞事件循环"
+    }
+  ]
+}

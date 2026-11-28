@@ -14,32 +14,57 @@ from ..config import Settings
 from ..models import ModelFactory
 from ..prompts import load_prompt
 from ..report import decide_verdict
-from ..schemas import Issue, TraceEvent
+from ..schemas import Issue, TraceEvent, Verdict
 from ..state import PRReviewState
 
 
 def dedupe(issues: list[Issue]) -> list[Issue]:
-    """以 文件 + 起始行 + 规则标识 为唯一键。
+    """同一位置（文件 + 起始行）只保留一条问题，规则命中优先。
 
-    同键时规则命中优先：规则是确定性判定，模型只是拿到 diff 后的二次筛查。
-    模型若确认自己描述的是某条候选，会在产出时复用该候选的 rule_id
-    （见 experts._resolve_rule_id），因此同键即同一条问题，不做位置猜测。
-    同一来源内再比置信度，平手保留先到的。
+    两级收敛：
+    1. 规则之间按 文件 + 行 + rule_id 区分——同一行上不同规则各自成立，都留；
+    2. 模型发现落在规则已命中的那一行上时整条丢弃；模型之间同位置取置信度高的。
+
+    为什么按位置而不是按 rule_id 比对：模型确实会复用候选的规则名（同类别 + 同行
+    时实测稳定复用），但 build_context 只喂本类别的候选，跨维度的 id 模型根本看不到
+    ——同一行的 requests.get 会被 perf 规则报成 PERF_BLOCKING_IO_IN_ASYNC，而 security
+    / style 专家在同一行只能写 *_LLM_FINDING，一个位置算出三个键，按 rule_id 去重全留。
+    再加上键里含行号，复用成功但行号偏一行也照样撞不上。位置的可靠性不依赖任何约定。
+    代价是模型若真在同一行发现了规则漏掉的另一个问题，这条会被吞掉；这是有意的
+    取舍——模型只拿到 diff 片段，在同一行上复述已有问题的概率远高于发现新问题。
+    被吞掉的条数记进 stats.suppressed_llm，不静默丢失。
     """
-    best: dict[tuple[str, int, str], Issue] = {}
+    final, _ = _dedupe_with_stats(issues)
+    return final
+
+
+def _dedupe_with_stats(issues: list[Issue]) -> tuple[list[Issue], int]:
+    """返回（去重结果, 因位置被规则覆盖而丢弃的模型发现条数）。"""
+    rules: dict[tuple[str, int, str], Issue] = {}
     for issue in issues:
-        key = issue.dedup_key
-        current = best.get(key)
-        if current is None:
-            best[key] = issue
+        if issue.source != "rule":
             continue
-        if current.source != issue.source:
-            if issue.source == "rule":
-                best[key] = issue
+        current = rules.get(issue.dedup_key)
+        if current is None or issue.confidence > current.confidence:
+            rules[issue.dedup_key] = issue
+
+    covered = {issue.location_key for issue in rules.values()}
+
+    llm_best: dict[tuple[str, int], Issue] = {}
+    suppressed = 0
+    for issue in issues:
+        if issue.source == "rule":
             continue
-        if issue.confidence > current.confidence:
-            best[key] = issue
-    return sorted(best.values(), key=lambda i: (i.severity.rank, i.file, i.start_line))
+        if issue.location_key in covered:
+            suppressed += 1
+            continue
+        current = llm_best.get(issue.location_key)
+        if current is None or issue.confidence > current.confidence:
+            llm_best[issue.location_key] = issue
+
+    merged = [*rules.values(), *llm_best.values()]
+    merged.sort(key=lambda i: (i.severity.rank, i.file, i.start_line))
+    return merged, suppressed
 
 
 def _fallback_summary(verdict_label: str, issues: list[Issue]) -> str:
@@ -62,15 +87,73 @@ def _render_for_summary(verdict_label: str, issues: list[Issue]) -> str:
     return "\n".join(lines)
 
 
+# 评语一致性护栏：模型只负责解释，不得反向表态。
+# 词表刻意保守——只收明确的表态短语，不做语义猜测；并做一层否定豁免，
+# "不建议直接合并" 前面有 "不"，不判为冲突。
+_RELEASE_PHRASES = (
+    "建议直接合并",
+    "可以直接合并",
+    "可以合并",
+    "建议合并",
+    "建议直接上线",
+    "可以直接上线",
+    "建议放行",
+    "可以放行",
+    "无需修改",
+    "无需处理",
+    "不存在风险",
+    "无风险",
+    "风险可控",
+    "通过审查",
+)
+_BLOCK_PHRASES = (
+    "建议阻断",
+    "必须阻断",
+    "存在严重风险",
+    "必须修复后才能合并",
+    "不可合并",
+    "不能合并",
+    "禁止合并",
+)
+_NEGATIONS = frozenset("不别勿没")
+
+
+def _first_conflict(text: str, phrases: tuple[str, ...]) -> str | None:
+    """返回首个未被否定的冲突短语；"不建议合并" 这类表述不算冲突。"""
+    for phrase in phrases:
+        start = 0
+        while True:
+            idx = text.find(phrase, start)
+            if idx == -1:
+                break
+            head = text[:idx].rstrip()
+            if not head or head[-1] not in _NEGATIONS:
+                return phrase
+            start = idx + 1
+    return None
+
+
+def _conflict_with(verdict: Verdict, text: str) -> str | None:
+    """block 时不许说放行，pass 时不许说阻断；comment 是中间态，不做词表检查。"""
+    if verdict is Verdict.BLOCK:
+        return _first_conflict(text, _RELEASE_PHRASES)
+    if verdict is Verdict.PASS:
+        return _first_conflict(text, _BLOCK_PHRASES)
+    return None
+
+
 def make_aggregate(settings: Settings, factory: ModelFactory | None):
     async def aggregate_node(state: PRReviewState) -> dict:
         started = time.perf_counter()
         raw = state.get("issues", [])
-        final = dedupe(raw)
+        final, suppressed = _dedupe_with_stats(raw)
         verdict = decide_verdict(
             final, p1_block_threshold=settings.verdict.p1_block_threshold
         )
         summary = _fallback_summary(verdict.label, final)
+        source = "fallback"
+        note = "未配置模型，评语由代码生成"
+        note_kind = "skip"
 
         llm = factory.get("aggregate") if factory else None
         if llm is not None:
@@ -81,16 +164,28 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
                         HumanMessage(content=_render_for_summary(verdict.label, final)),
                     ]
                 )
-                text = (response.content or "").strip()
-                if isinstance(text, str) and text:
-                    summary = text
-            except Exception:  # 摘要失败不影响结论，降级为代码摘要
-                pass
+            except Exception as exc:  # 摘要失败不影响结论，降级为代码摘要
+                note = f"模型调用失败（{type(exc).__name__}），评语降级为代码摘要"
+                note_kind = "error"
+            else:
+                content = getattr(response, "content", "")
+                text = content.strip() if isinstance(content, str) else ""
+                conflict = _conflict_with(verdict, text) if text else None
+                if not text:
+                    note = "模型返回空评语，改用代码摘要"
+                    note_kind = "error"
+                elif conflict:
+                    source = "fallback_rejected"
+                    note = f"模型评语含与结论相反的表述（{conflict}），已丢弃改用代码摘要"
+                    note_kind = "error"
+                else:
+                    summary, source, note = text, "llm", ""
 
         elapsed = int((time.perf_counter() - started) * 1000)
         stats = {
             "raw_issues": len(raw),
             "deduped_issues": len(raw) - len(final),
+            "suppressed_llm": suppressed,
             "final_issues": len(final),
             "p0": sum(1 for i in final if i.severity.value == "P0"),
             "p1": sum(1 for i in final if i.severity.value == "P1"),
@@ -98,19 +193,24 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
             "p3": sum(1 for i in final if i.severity.value == "P3"),
             "steps": state.get("steps", 0) + 1,  # 含汇总节点自身
         }
+        trace = [
+            TraceEvent(
+                node="aggregate",
+                kind="aggregate",
+                detail=f"verdict={verdict.value} stats={stats} summary_source={source}",
+                elapsed_ms=elapsed,
+            )
+        ]
+        if note:
+            trace.append(TraceEvent(node="aggregate", kind=note_kind, detail=note))
+
         return {
             "final_issues": final,
             "final_verdict": verdict.value,
             "summary": summary,
+            "summary_source": source,
             "stats": stats,
-            "trace": [
-                TraceEvent(
-                    node="aggregate",
-                    kind="aggregate",
-                    detail=f"verdict={verdict.value} stats={stats}",
-                    elapsed_ms=elapsed,
-                )
-            ],
+            "trace": trace,
             "steps": 1,
         }
 
