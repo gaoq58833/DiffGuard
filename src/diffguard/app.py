@@ -27,6 +27,7 @@ from .graph import build_graph, run_graph
 from .persistence import ReviewArchive
 from .rounds import merge_reports
 from .schemas import ReviewReport
+from .tools.diff import parse_diff
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -153,6 +154,23 @@ async def create_review(
     graph = request.app.state.graph_llm if use_llm else request.app.state.graph_rules
     rounds = payload.rounds if use_llm else 1  # 规则链路确定，多跑没有意义
     started = time.perf_counter()
+
+    # 非 diff 输入不能放行：解析出 0 个文件时下游只会得到「0 缺陷 = 通过」，
+    # 把「源码文件贴进来」误判成「代码没问题」。这是最坏的一种错法，必须拦。
+    files = await asyncio.to_thread(parse_diff, payload.diff)
+    if not files:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "内容不像 unified diff：找不到 diff --git / --- / +++ / @@ 这几类行。"
+                "这里要的是 git diff 的输出（git diff > changes.patch），不是源码文件本身。"
+            ),
+        )
+    if not any(f.hunks for f in files):
+        raise HTTPException(
+            status_code=422,
+            detail="这批变更只有二进制文件或纯重命名，没有可审的代码行。",
+        )
     try:
         async with request.app.state.slots:
             if rounds <= 1:

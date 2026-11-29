@@ -104,6 +104,8 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待；单次审查超过 `budget.task_timeout_seconds` 返回 `504`。
 
+`diff` 必须是 unified diff。解析不到任何 hunk 时接口返回 `422` 并说明原因——不这么做的话，把源码文件贴进来会得到「0 缺陷 = 通过」的假结论。只有二进制或纯重命名的 diff 同样返回 `422`。
+
 `POST /review` 成功落库时会在响应头带回 `X-Review-Id`（32 位 hex）；没带就是这次没入库，报告本身仍然有效：
 
 ```bash

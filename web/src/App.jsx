@@ -128,7 +128,7 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       const kind = err instanceof ReviewError ? err.kind : "network";
-      setError({ message: err.message || "审查失败。", hint: HINTS[kind] || "" });
+      setError({ message: err.message || "审查失败。", hint: HINTS[kind] || "", status: err.status });
       setPhase("error");
     }
   }, [draft, mode, phase, rounds]);
@@ -250,7 +250,7 @@ export default function App() {
 
               {phase === "error" && error ? (
                 <section className="error" role="alert">
-                  <h2>这次审查没有跑完</h2>
+                  <h2>{error.status === 422 ? "输入需要调整" : "这次审查没有跑完"}</h2>
                   <p>{error.message}</p>
                   {error.hint ? <p className="hint">{error.hint}</p> : null}
                 </section>

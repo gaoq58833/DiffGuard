@@ -78,14 +78,20 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
           <p className="hint" id="diff-hint">
             {diff.trim()
               ? `已载入 ${diff.split("\n").length} 行，约 ${(diff.length / 1024).toFixed(1)} KB。`
-              : "只读你要审的那一段，越短越快。整仓 diff 会超上下文预算。"}
+              : "要的是 git diff 的输出（含 @@ 行），不是源码文件；只挑要审的那一段，越短越快。"}
             {localError ? <span style={{ color: "var(--pencil)" }}> {localError}</span> : null}
           </p>
         </div>
       </div>
 
       <div className="intake-foot">
-        <button type="button" className="ghost" onClick={() => fileRef.current?.click()} disabled={disabled}>
+        <button
+          type="button"
+          className="ghost"
+          title="选择 .patch / .diff / .txt 文件，内容填进上面的 diff 输入框"
+          onClick={() => fileRef.current?.click()}
+          disabled={disabled}
+        >
           选文件
         </button>
         <input
