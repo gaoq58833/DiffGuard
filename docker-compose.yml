@@ -1,0 +1,66 @@
+# 一个 FastAPI/ASGI 应用 + 一个 MySQL，两种服务两个容器。
+#   docker compose up -d --build
+#   open http://127.0.0.1:8000/
+#
+# 口令走环境变量，默认值是"能跑起来"的占位符；对外暴露前务必改成自己的。
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root-insecure-change-me}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-diffguard}
+      MYSQL_USER: ${MYSQL_USER:-diffguard}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-diffguard-insecure-change-me}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - db-data:/var/lib/mysql
+    # 只给宿主机排查用；真部署时把这一行删掉，让 MySQL 只在内部网络可见
+    ports:
+      - "127.0.0.1:3306:3306"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # 业务库：SQLAlchemy 异步方言 + utf8mb4，字符集必须显式给，否则中文与 emoji 会 1366
+      DIFFGUARD__DATABASE__URL: mysql+aiomysql://${MYSQL_USER:-diffguard}:${MYSQL_PASSWORD:-diffguard-insecure-change-me}@db:3306/${MYSQL_DATABASE:-diffguard}?charset=utf8mb4
+      DIFFGUARD__DATABASE__POOL_SIZE: "10"
+      DIFFGUARD__DATABASE__MAX_OVERFLOW: "20"
+      # 模型密钥由 .env 注入；没有也能起，只是退化成仅规则
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  db-data:

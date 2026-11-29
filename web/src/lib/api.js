@@ -65,7 +65,9 @@ export async function runReview({ diff, title, useLlm, rounds }, signal) {
         status: res.status,
       });
     }
-    return await res.json();
+    const review = await res.json();
+    // 服务端把本次审查存进了业务库才会回这个头；没有就是未存档，不影响结果
+    return { review, runId: res.headers.get("x-review-id") || null };
   } catch (err) {
     if (err instanceof ReviewError) throw err;
     if (err.name === "AbortError") {
@@ -78,4 +80,23 @@ export async function runReview({ diff, title, useLlm, rounds }, signal) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** 历史列表。库没启用时返回空数组，界面不显示这一块。 */
+export async function listReviews(limit = 8) {
+  const res = await fetch(`/reviews?limit=${limit}`, { headers: { accept: "application/json" } });
+  if (!res.ok) return [];
+  const body = await res.json();
+  return Array.isArray(body.items) ? body.items : [];
+}
+
+/** 取回一条存档，形状对齐前端已有的 report/meta/diff 三件套。 */
+export async function loadReview(runId) {
+  const res = await fetch(`/reviews/${encodeURIComponent(runId)}`, {
+    headers: { accept: "application/json" },
+  });
+  if (res.status === 404) throw new ReviewError("这条记录已经不在了。", { kind: "http", status: 404 });
+  if (!res.ok) throw new ReviewError("读不到这条记录。", { kind: "http", status: res.status });
+  const body = await res.json();
+  return { report: body.report, diff: body.diff || "", meta: body.meta };
 }

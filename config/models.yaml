@@ -45,3 +45,14 @@ rules:
 
 verdict:
   p1_block_threshold: 1              # P1 累计达到该数量才阻断，否则降为评论；P0 始终一条即阻断
+
+# 业务库。默认 SQLite，开箱即用；Docker 部署由 compose 注入 MySQL DSN。
+# 口令建议只放环境变量（DIFFGUARD__DATABASE__URL），不要写进这个文件。
+database:
+  url: sqlite+aiosqlite:///./data/diffguard.db
+  auto_create: true                  # 启动时建表；多副本部署应关掉改用迁移
+  store_diff: true                   # 是否连 diff 原文一起存
+  pool_size: 5
+  max_overflow: 10
+  pool_recycle_seconds: 1800         # 避开 MySQL wait_timeout
+  echo: false

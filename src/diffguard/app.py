@@ -2,16 +2,21 @@
 
 图在 lifespan 里编译一次并复用；每次请求只新建状态，不重建模型与拓扑。
 并发由信号量限流，避免一批请求同时打满模型 API。
+
+审查记录写进业务库（SQLAlchemy 异步 + MySQL/SQLite）。存档是附加能力：
+库连不上只记一条告警，审查结果照常返回。
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import mimetypes
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from .config import load_settings
 from .graph import build_graph, run_graph
+from .persistence import ReviewArchive
 from .rounds import merge_reports
 from .schemas import ReviewReport
 
@@ -27,6 +33,19 @@ WEB_DIR = Path(__file__).parent / "web"
 # 自托管的 woff2 在部分 Windows 上不在 mimetypes 表里，会被当成
 # application/octet-stream 发出去；显式登记，避免浏览器拒绝加载字体。
 mimetypes.add_type("font/woff2", ".woff2")
+
+log = logging.getLogger("diffguard.app")
+
+
+def _mask_dsn(url: str) -> str:
+    """健康检查里回显数据库地址，但抹掉口令。"""
+    if "@" not in url or "://" not in url:
+        return url
+    scheme, rest = url.split("://", 1)
+    cred, host = rest.split("@", 1)
+    user = cred.split(":", 1)[0]
+    return f"{scheme}://{user}:***@{host}"
+
 
 
 class ReviewRequest(BaseModel):
@@ -48,7 +67,22 @@ async def lifespan(app: FastAPI):
     app.state.graph_llm = build_graph(settings, use_llm=True)
     app.state.graph_rules = build_graph(settings, use_llm=False)
     app.state.slots = asyncio.Semaphore(settings.service.max_concurrent_reviews)
-    yield
+
+    archive = ReviewArchive(settings.database)
+    app.state.archive = archive
+    app.state.archive_error = None
+    try:
+        await archive.start()
+        if archive.enabled:
+            log.info("业务库已连接：%s", _mask_dsn(settings.database.url))
+    except Exception as exc:  # 库挂了不该拦住审查
+        app.state.archive_error = f"{type(exc).__name__}: {exc}"
+        log.warning("业务库连接失败，本次进程不存档：%s", app.state.archive_error)
+
+    try:
+        yield
+    finally:
+        await archive.stop()
 
 
 app = FastAPI(title="DiffGuard", version="0.1.0", lifespan=lifespan)
@@ -60,43 +94,125 @@ app.add_middleware(
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_methods=["GET", "POST"],
     allow_headers=["content-type"],
+    expose_headers=["X-Review-Id"],
 )
 
 
 @app.get("/health")
 async def health(request: Request) -> dict:
     settings = request.app.state.settings
+    archive = getattr(request.app.state, "archive", None)
     return {
         "status": "ok",
         "llm_enabled": bool(settings.provider.api_key),
         "models": {agent: cfg.name for agent, cfg in settings.models.items()},
         "max_concurrent_reviews": settings.service.max_concurrent_reviews,
+        "archive": {
+            "enabled": bool(archive and archive.enabled),
+            "dsn": _mask_dsn(settings.database.url),
+            "error": getattr(request.app.state, "archive_error", None),
+        },
     }
 
 
+async def _archive(
+    request: Request,
+    report: ReviewReport,
+    *,
+    diff: str,
+    pr_title: str,
+    use_llm: bool,
+    rounds: int,
+    duration_ms: int,
+) -> str | None:
+    """写库失败只记日志，不影响已经算出来的结果。"""
+    archive = getattr(request.app.state, "archive", None)
+    if archive is None or not archive.enabled:
+        return None
+    try:
+        return await archive.save(
+            report,
+            diff=diff,
+            pr_title=pr_title,
+            use_llm=use_llm,
+            rounds=rounds,
+            duration_ms=duration_ms,
+            models={a: c.name for a, c in request.app.state.settings.models.items()},
+        )
+    except Exception as exc:
+        log.warning("审查结果存档失败：%s: %s", type(exc).__name__, exc)
+        return None
+
+
 @app.post("/review", response_model=ReviewReport)
-async def create_review(payload: ReviewRequest, request: Request) -> ReviewReport:
+async def create_review(
+    payload: ReviewRequest, request: Request, response: Response
+) -> ReviewReport:
     settings = request.app.state.settings
     use_llm = payload.use_llm and bool(settings.provider.api_key)
     graph = request.app.state.graph_llm if use_llm else request.app.state.graph_rules
     rounds = payload.rounds if use_llm else 1  # 规则链路确定，多跑没有意义
+    started = time.perf_counter()
     try:
         async with request.app.state.slots:
             if rounds <= 1:
-                return await run_graph(graph, payload.diff, payload.pr_title, settings)
-            reports = await asyncio.gather(
-                *[
-                    run_graph(graph, payload.diff, payload.pr_title, settings)
-                    for _ in range(rounds)
-                ]
-            )
-            return merge_reports(
-                list(reports),
-                strategy="majority",
-                p1_block_threshold=settings.verdict.p1_block_threshold,
-            )
+                report = await run_graph(graph, payload.diff, payload.pr_title, settings)
+            else:
+                reports = await asyncio.gather(
+                    *[
+                        run_graph(graph, payload.diff, payload.pr_title, settings)
+                        for _ in range(rounds)
+                    ]
+                )
+                report = merge_reports(
+                    list(reports),
+                    strategy="majority",
+                    p1_block_threshold=settings.verdict.p1_block_threshold,
+                )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="审查超时") from exc
+
+    run_id = await _archive(
+        request,
+        report,
+        diff=payload.diff,
+        pr_title=payload.pr_title,
+        use_llm=use_llm,
+        rounds=rounds,
+        duration_ms=int((time.perf_counter() - started) * 1000),
+    )
+    if run_id:
+        response.headers["X-Review-Id"] = run_id
+    return report
+
+
+@app.get("/reviews")
+async def list_reviews(request: Request, limit: int = 20, offset: int = 0) -> dict:
+    archive = _require_archive(request)
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    items = await archive.list(limit=limit, offset=offset)
+    return {"items": items, "limit": limit, "offset": offset}
+
+
+@app.get("/reviews/{run_id}")
+async def get_review(run_id: str, request: Request) -> dict:
+    archive = _require_archive(request)
+    record = await archive.get(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="没有这条审查记录")
+    return record
+
+
+def _require_archive(request: Request):
+    archive = getattr(request.app.state, "archive", None)
+    if archive is None or not archive.enabled:
+        detail = getattr(request.app.state, "archive_error", None)
+        raise HTTPException(
+            status_code=503,
+            detail=f"业务库未启用，无法读取历史记录。{detail}" if detail else "业务库未启用，无法读取历史记录。",
+        )
+    return archive
 
 
 if WEB_DIR.is_dir():

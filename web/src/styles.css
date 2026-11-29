@@ -1033,6 +1033,93 @@ textarea {
   color: var(--accent);
 }
 
+/* ── 最近审查（服务端存档） ────────────────────────────── */
+
+.recent {
+  margin: 26px 0 6px;
+}
+
+.recent ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  background: var(--leaf);
+}
+
+.recent li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.recent button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 48px 92px 40px;
+  gap: 12px;
+  align-items: baseline;
+  border: 0;
+  background: none;
+  padding: 9px 12px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.recent button:hover:not(:disabled) {
+  background: var(--accent-wash);
+}
+
+.recent button:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.recent .when {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.recent .what {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent .tag {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.recent .tag[data-v="block"] {
+  color: var(--pencil);
+}
+
+.recent .tag[data-v="comment"] {
+  color: var(--p1);
+}
+
+.recent .tag[data-v="pass"] {
+  color: var(--accent);
+}
+
+.recent .tally {
+  font-size: 10.5px;
+  color: var(--muted);
+  text-align: right;
+}
+
+.recent .go {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  text-align: right;
+}
+
 /* ── 底稿导读 ─────────────────────────────────────────── */
 
 .legend-list {
@@ -1422,5 +1509,32 @@ textarea {
   .findings .inline-jump {
     display: inline-block;
     margin-top: 8px;
+  }
+  .recent button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "when tag"
+      "what what"
+      "tally go";
+    gap: 3px 10px;
+    padding: 10px 12px;
+  }
+  .recent .when {
+    grid-area: when;
+  }
+  .recent .tag {
+    grid-area: tag;
+    text-align: right;
+  }
+  .recent .what {
+    grid-area: what;
+    white-space: normal;
+  }
+  .recent .tally {
+    grid-area: tally;
+    text-align: left;
+  }
+  .recent .go {
+    grid-area: go;
   }
 }

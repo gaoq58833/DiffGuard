@@ -1,0 +1,40 @@
+const VERDICT_TEXT = { block: "阻断", comment: "评论", pass: "放行" };
+
+function stamp(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function RecentRuns({ items, onOpen, busy }) {
+  if (!items.length) return null;
+
+  return (
+    <section className="recent">
+      <div className="sec">
+        <h2>最近审查</h2>
+        <span className="hint">存在服务端 · 点开重看</span>
+      </div>
+      <ul>
+        {items.map((run) => (
+          <li key={run.id}>
+            <button type="button" onClick={() => onOpen(run.id)} disabled={busy}>
+              <span className="when num">{stamp(run.at)}</span>
+              <span className="what">{run.pr_title || "无标题 diff"}</span>
+              <span className="tag" data-v={run.verdict}>
+                {VERDICT_TEXT[run.verdict] || run.verdict}
+              </span>
+              <span className="tally num">
+                {run.issues} 条
+                {run.p0 > 0 ? ` · P0 ${run.p0}` : ""}
+              </span>
+              <span className="go">打开</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

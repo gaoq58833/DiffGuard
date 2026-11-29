@@ -3,8 +3,9 @@ import IndexRail from "./components/IndexRail.jsx";
 import Intake from "./components/Intake.jsx";
 import Masthead from "./components/Masthead.jsx";
 import Progress from "./components/Progress.jsx";
+import RecentRuns from "./components/RecentRuns.jsx";
 import ResultSheet from "./components/ResultSheet.jsx";
-import { fetchHealth, ReviewError, runReview } from "./lib/api.js";
+import { fetchHealth, listReviews, loadReview, ReviewError, runReview } from "./lib/api.js";
 import { parseDiff } from "./lib/diff.js";
 import {
   clearLastReview,
@@ -32,6 +33,8 @@ export default function App() {
   const [error, setError] = useState(null);
   const [startedAt, setStartedAt] = useState(0);
   const [active, setActive] = useState("sec-a");
+  const [recent, setRecent] = useState([]);
+  const [opening, setOpening] = useState(false);
   const abortRef = useRef(null);
 
   // 开发态的截图夹具：dev/fixture.html 注入一次真实响应，生产构建里这段会被摇掉
@@ -60,8 +63,15 @@ export default function App() {
         if (!data.llm_enabled) setMode("rules");
       })
       .catch(() => setHealth({ error: true }));
+    refreshRecent();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function refreshRecent() {
+    listReviews(8)
+      .then(setRecent)
+      .catch(() => setRecent([]));
+  }
 
   // 草稿防抖落盘
   useEffect(() => {
@@ -97,7 +107,7 @@ export default function App() {
     abortRef.current = controller;
 
     try {
-      const result = await runReview(
+      const { review, runId } = await runReview(
         { diff: draft.diff, title: draft.title, useLlm: mode === "llm", rounds },
         controller.signal,
       );
@@ -107,12 +117,14 @@ export default function App() {
         rounds: mode === "rules" ? 1 : rounds,
         latencyMs: Date.now() - t0,
         at: new Date().toISOString(),
+        runId,
         restored: false,
       };
-      setReport(result);
+      setReport(review);
       setMeta(nextMeta);
       setPhase("done");
-      saveLastReview({ report: result, meta: nextMeta, diff: draft.diff });
+      saveLastReview({ report: review, meta: nextMeta, diff: draft.diff });
+      refreshRecent();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       const kind = err instanceof ReviewError ? err.kind : "network";
@@ -158,6 +170,35 @@ export default function App() {
     setError(null);
     clearLastReview();
     window.scrollTo({ top: 0 });
+  }
+
+  async function openRun(runId) {
+    if (phase === "running" || opening) return;
+    setOpening(true);
+    try {
+      const record = await loadReview(runId);
+      const nextMeta = {
+        title: record.meta?.pr_title || "",
+        mode: record.meta?.use_llm ? "llm" : "rules",
+        rounds: record.meta?.rounds || 1,
+        latencyMs: record.meta?.duration_ms || 0,
+        at: record.meta?.at,
+        runId: record.meta?.id,
+        restored: true,
+      };
+      setReport(record.report);
+      setMeta(nextMeta);
+      setDraft({ diff: record.diff || "", title: nextMeta.title });
+      setPhase("done");
+      saveLastReview({ report: record.report, meta: nextMeta, diff: record.diff || "" });
+      window.scrollTo({ top: 0 });
+    } catch (err) {
+      setError({ message: err.message || "读不到这条记录。", hint: "" });
+      setPhase("error");
+      refreshRecent();
+    } finally {
+      setOpening(false);
+    }
   }
 
   return (
@@ -237,6 +278,8 @@ export default function App() {
                   <code> .env </code>里填上 key 后重启服务。
                 </p>
               ) : null}
+
+              <RecentRuns items={recent} onOpen={openRun} busy={opening || phase === "running"} />
 
               <section>
                 <div className="sec">

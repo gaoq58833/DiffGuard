@@ -142,7 +142,9 @@ export default function ResultSheet({ report, meta, diff, health }) {
           <h2>
             <span className="id">E</span>运行记录
           </h2>
-          <span className="hint">含降级与超时说明</span>
+          <span className="hint">
+            {meta?.runId ? `已存档 #${meta.runId.slice(0, 8)}` : "仅存本地，未入库"}
+          </span>
         </div>
         <RunRecord report={report} meta={meta} health={health} />
       </section>

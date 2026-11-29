@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,26 @@ class RuleConfig(BaseModel):
     target_line_only: bool = True
 
 
+class DatabaseConfig(BaseModel):
+    """业务库。默认走本地 SQLite，零配置能跑；Docker 部署时换成 MySQL。
+
+    URL 用 SQLAlchemy 异步方言：
+      MySQL      mysql+aiomysql://user:pass@host:3306/diffguard?charset=utf8mb4
+      SQLite     sqlite+aiosqlite:///./data/diffguard.db
+    置空字符串表示不落库，接口层会自动跳过存档（审查本身照常返回）。
+    """
+
+    url: str = "sqlite+aiosqlite:///./data/diffguard.db"
+    echo: bool = False
+    pool_size: int = 5
+    max_overflow: int = 10
+    pool_recycle_seconds: int = 1800
+    # 启动时建表。单机够用；多副本或需要回滚时应改用迁移工具。
+    auto_create: bool = True
+    # 是否把 diff 原文一起存下来。关掉只存结论与统计，历史里就看不了代码。
+    store_diff: bool = True
+
+
 class VerdictConfig(BaseModel):
     p1_block_threshold: int = 1  # P1 达到该数量才阻断；P0 始终一条即阻断
 
@@ -63,9 +84,40 @@ class Settings(BaseModel):
     service: ServiceConfig = Field(default_factory=ServiceConfig)
     rules: RuleConfig = Field(default_factory=RuleConfig)
     verdict: VerdictConfig = Field(default_factory=VerdictConfig)
+    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
 
     def model(self, agent: str) -> ModelConfig:
         return self.models[agent]
+
+
+_INT_RE = re.compile(r"^[+-]?\d+$")
+_FLOAT_RE = re.compile(r"^[+-]?(\d+\.\d*|\.\d+)$")
+_YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "null", "~"}
+
+
+def _coerce(value: str) -> Any:
+    """把环境变量转成合适的类型。
+
+    不能直接交给 yaml.safe_load：DSN 里的 `#`（口令含井号）会被当成注释截断，
+    `user:pass@host` 也可能被解析成 dict。所以只对明确的布尔/数字/结构化字面量
+    做类型转换，其余一律按原样字符串保留。
+    """
+    text = value.strip()
+    if not text:
+        return ""  # 空串是"显式关闭"的写法
+    lowered = text.lower()
+    if lowered in _YAML_WORDS:
+        return yaml.safe_load(lowered)
+    if text[0] in "[{":
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError:
+            return value
+    if _INT_RE.match(text):
+        return int(text)
+    if _FLOAT_RE.match(text):
+        return float(text)
+    return value
 
 
 def _env_overrides() -> dict[str, Any]:
@@ -84,7 +136,7 @@ def _env_overrides() -> dict[str, Any]:
             if not isinstance(cursor, dict):
                 break
         else:
-            cursor[path[-1]] = yaml.safe_load(value)
+            cursor[path[-1]] = _coerce(value)
     return out
 
 

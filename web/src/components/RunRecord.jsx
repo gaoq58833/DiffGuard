@@ -39,7 +39,11 @@ export default function RunRecord({ report, meta, health }) {
         </div>
         <div>
           <dt>本次耗时</dt>
-          <dd>{(meta.latencyMs / 1000).toFixed(1)} s</dd>
+          <dd>
+            {meta.latencyMs >= 1000
+              ? `${(meta.latencyMs / 1000).toFixed(1)} s`
+              : `${Math.max(1, Math.round(meta.latencyMs))} ms`}
+          </dd>
         </div>
         <div>
           <dt>审查方式</dt>
@@ -81,7 +85,9 @@ export default function RunRecord({ report, meta, health }) {
 
       {meta.restored ? (
         <p className="ref" style={{ marginTop: 12 }}>
-          结果恢复自 {new Date(meta.at).toLocaleString("zh-CN")} 的那次审查（后端不保存历史，刷新后从本地读取）。
+          {meta.runId
+            ? `结果来自服务端存档 #${String(meta.runId).slice(0, 8)}，审查于 ${new Date(meta.at).toLocaleString("zh-CN")}。`
+            : `结果恢复自 ${new Date(meta.at).toLocaleString("zh-CN")} 的那次审查（本次未入库，仅存在这台浏览器里）。`}
         </p>
       ) : null}
     </>

@@ -14,6 +14,12 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "mcp>=2.3.0",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "aiomysql>=0.2.0",
+    # MySQL 8 默认 caching_sha2_password，PyMySQL 在明文连接上做 RSA 交换需要它
+    "cryptography>=42.0",
+    # 本地零配置默认走 SQLite，Docker 部署时换成 MySQL
+    "aiosqlite>=0.20",
 ]
 
 [project.scripts]

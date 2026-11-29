@@ -39,31 +39,18 @@
       "confidence": 0.85,
       "source": "rule",
       "evidence": "return eval(cmd)"
-    },
-    {
-      "rule_id": "STY_LLM_FINDING",
-      "category": "style",
-      "severity": "P2",
-      "file": "app/db.py",
-      "start_line": 5,
-      "end_line": null,
-      "message": "数据库连接 conn 创建后从未关闭，且 execute 返回的游标也未关闭，存在资源泄漏；同时异常处理缺失，connect/execute 抛错时连接同样泄漏。",
-      "suggestion": "使用上下文管理并显式关闭连接与游标，例如：\nwith sqlite3.connect(\"app.db\") as conn:\n    cur = conn.execute(sql)\n    rows = cur.fetchall()\nreturn rows",
-      "confidence": 0.6,
-      "source": "llm",
-      "evidence": "return conn.execute(sql)"
     }
   ],
   "suggestions": [],
   "stats": {
-    "raw_issues": 6,
-    "deduped_issues": 2,
-    "suppressed_llm": 2,
-    "final_issues": 4,
+    "raw_issues": 3,
+    "deduped_issues": 0,
+    "suppressed_llm": 0,
+    "final_issues": 3,
     "suggestions": 0,
     "p0": 1,
     "p1": 2,
-    "p2": 1,
+    "p2": 0,
     "steps": 7
   },
   "trace": [
@@ -79,7 +66,7 @@
       "kind": "tool",
       "detail": "candidates=3 rules=['SEC_EVAL_EXEC', 'SEC_HARDCODED_SECRET', 'SEC_SQL_INJECTION']",
       "tool": "static_scan",
-      "elapsed_ms": 0
+      "elapsed_ms": 1
     },
     {
       "node": "supervisor",
@@ -90,33 +77,40 @@
     },
     {
       "node": "perf",
-      "kind": "llm",
-      "detail": "issues=0 dropped_ungrounded=0 unanchored=0 drift=0 redacted=1 model=qwen3.7-plus",
-      "tool": "llm:perf",
-      "elapsed_ms": 3450
+      "kind": "skip",
+      "detail": "DASHSCOPE_API_KEY 未配置，跳过模型审查（仅规则模式）",
+      "tool": null,
+      "elapsed_ms": 0
     },
     {
       "node": "security",
-      "kind": "llm",
-      "detail": "issues=2 dropped_ungrounded=1 unanchored=1 drift=0 redacted=1 model=qwen3.7-max",
-      "tool": "llm:security",
-      "elapsed_ms": 7046
+      "kind": "skip",
+      "detail": "DASHSCOPE_API_KEY 未配置，跳过模型审查（仅规则模式）",
+      "tool": null,
+      "elapsed_ms": 0
     },
     {
       "node": "style",
-      "kind": "llm",
-      "detail": "issues=1 dropped_ungrounded=1 unanchored=1 drift=0 redacted=1 model=qwen3.8-flash",
-      "tool": "llm:style",
-      "elapsed_ms": 3344
+      "kind": "skip",
+      "detail": "DASHSCOPE_API_KEY 未配置，跳过模型审查（仅规则模式）",
+      "tool": null,
+      "elapsed_ms": 0
     },
     {
       "node": "aggregate",
       "kind": "aggregate",
-      "detail": "verdict=block findings=4 suggestions=0 stats={'raw_issues': 6, 'deduped_issues': 2, 'suppressed_llm': 2, 'final_issues': 4, 'suggestions': 0, 'p0': 1, 'p1': 2, 'p2': 1, 'steps': 7} summary_source=llm",
+      "detail": "verdict=block findings=3 suggestions=0 stats={'raw_issues': 3, 'deduped_issues': 0, 'suppressed_llm': 0, 'final_issues': 3, 'suggestions': 0, 'p0': 1, 'p1': 2, 'p2': 0, 'steps': 7} summary_source=fallback",
       "tool": null,
-      "elapsed_ms": 2724
+      "elapsed_ms": 0
+    },
+    {
+      "node": "aggregate",
+      "kind": "skip",
+      "detail": "未配置模型，评语由代码生成",
+      "tool": null,
+      "elapsed_ms": 0
     }
   ],
-  "summary": "本次改动在 app/db.py 中集中暴露了多项高危安全缺陷，主要风险在于数据库操作缺乏基本防护且存在凭据泄露隐患。最需优先修复的是第4行的SQL注入漏洞，必须立即将字符串拼接改为参数化查询以阻断攻击面。紧随其后应处理第7行的硬编码密钥和第9行的动态执行风险，避免敏感信息泄露及潜在的远程命令执行。此外，第5行的数据库连接与游标资源泄漏问题也需通过上下文管理器进行规范化整改。",
-  "summary_source": "llm"
+  "summary": "审查结论：阻断。共发现 3 条问题，建议优先处理 app/db.py:4 的 SEC_SQL_INJECTION（P0）。",
+  "summary_source": "fallback"
 }

@@ -18,3 +18,6 @@ node_modules/
 # 设计方向契约要入库（上面的 build/ 规则会误伤它）
 !.impeccable/build/
 !.impeccable/build/**
+
+# 本地默认 SQLite 库
+data/

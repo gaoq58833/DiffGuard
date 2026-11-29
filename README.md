@@ -19,6 +19,7 @@ DiffGuard 把这三件事拆开：规则做零成本初筛，三个专家 Agent 
 - **送审脱敏**：密钥类命中在发给模型前替换为 `<REDACTED>`。
 - **无 key 降级**：未配置密钥时只跑规则，流程不中断。
 - **HTTP 服务**：与 CLI 共用同一内核，FastAPI 暴露 `/review`，图在启动时编译一次。
+- **审查记录入库**：每次审查写进业务库（MySQL / SQLite，SQLAlchemy 异步 ORM），可按时间倒序列出、按 id 取回；库连不上只降级，不影响审查返回。
 - **可选多轮投票**：`--rounds 3` 并行三轮，P0/P1 取并集、P2/P3 取多数票，用于压低"同一份 diff 两次结果不一致"，默认单轮（收益实测见「多轮审查」）。
 
 ## 快速开始
@@ -87,8 +88,10 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| `GET` | `/health` | 返回模型映射、是否启用模型、并发上限 |
+| `GET` | `/health` | 返回模型映射、是否启用模型、并发上限、业务库状态 |
 | `POST` | `/review` | 提交 diff，返回与 `--json` 同构的 `ReviewReport` |
+| `GET` | `/reviews` | 审查记录列表（`limit`、`offset`），只回标量列，不含报告全文 |
+| `GET` | `/reviews/{id}` | 取回一条记录：`{meta, report, diff}` |
 
 请求体：
 
@@ -100,6 +103,17 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 | `rounds` | int | `1` | `1~3`。大于 1 时并行多轮再投票合并，只提稳定性；规则链路忽略此字段 |
 
 服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待；单次审查超过 `budget.task_timeout_seconds` 返回 `504`。
+
+`POST /review` 成功落库时会在响应头带回 `X-Review-Id`（32 位 hex）；没带就是这次没入库，报告本身仍然有效：
+
+```bash
+curl -sD - -o /dev/null -X POST localhost:8000/review \
+  -H 'content-type: application/json' \
+  -d '{"diff":"...","use_llm":false}' | grep -i x-review-id
+# x-review-id: fb0b53dff8e0484991fd5b78d0e8d31e
+```
+
+库没启用时 `/reviews` 返回 `503` 并说明原因，`/review` 照常返回 200。
 
 ## 网页界面
 
@@ -127,6 +141,60 @@ npm run build    # 产物写到 src/diffguard/web/，被 app.py 直接托管
 ```
 
 界面设计规则写在 [DESIGN.md](DESIGN.md)（配色、字体分工、断点与禁止项），产品定位写在 [PRODUCT.md](PRODUCT.md)。
+
+## Docker 部署
+
+两个容器：`app`（FastAPI + uvicorn，ASGI）和 `db`（MySQL 8.4）。前端在镜像构建的第一阶段用 Node 编译，运行时镜像里只有 Python 与静态产物。
+
+```bash
+# 1. 口令与密钥写进 .env（compose 会自动读）
+cat >> .env <<'EOF'
+MYSQL_ROOT_PASSWORD=换成你的
+MYSQL_PASSWORD=换成你的
+EOF
+
+# 2. 起服务
+docker compose up -d --build
+
+# 3. 验证
+docker compose ps                 # app 应显示 healthy
+curl -s localhost:8000/health | jq .archive
+open http://127.0.0.1:8000/
+```
+
+`app` 的 `depends_on` 等的是 `db` 的 **healthy**，不是「容器已启动」——MySQL 首次初始化要几十秒，只等启动会连出一个「表建不进去」的假成功。
+
+### 业务库
+
+一次审查一行，表 `review_runs`（启动时自动建，`database.auto_create`）：
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | `VARCHAR(32)` | uuid hex 主键 |
+| `created_at` | `DATETIME` | UTC，列表按它倒序 |
+| `pr_title` | `VARCHAR(200)` | PR 标题 |
+| `verdict` | `VARCHAR(16)` | `pass` / `comment` / `block` |
+| `use_llm` / `rounds` | `BOOL` / `INT` | 跑的是哪条链路 |
+| `issue_count` / `p0` / `p1` / `p2` / `suggestion_count` | `INT` | 拍平成列，列表页不读 JSON |
+| `duration_ms` | `INT` | 请求总耗时 |
+| `diff_sha256` / `diff_bytes` | `VARCHAR(64)` / `INT` | 同一份 diff 重复审能认出来 |
+| `models` | `JSON` | 当时用的模型名 |
+| `report` | `JSON` | `ReviewReport` 全文 |
+| `diff_text` | `LONGTEXT` | diff 原文，`database.store_diff=false` 时为空 |
+| `error` | `VARCHAR(500)` | 预留，当前只存成功记录 |
+
+两个容易踩的点：
+
+- **字符集**：URL 必须带 `?charset=utf8mb4`，服务端也要 `--character-set-server=utf8mb4`，否则中文标题和 emoji 会报 `1366 Incorrect string value`。
+- **`TEXT` 只有 64KB**：一段稍大的 patch 就溢出，所以 `diff_text` 在 MySQL 方言下映射成 `LONGTEXT`。
+
+`cryptography` 是必需依赖：MySQL 8 默认 `caching_sha2_password`，PyMySQL 在非 TLS 连接上要做 RSA 公钥交换，缺它会报 "cryptography package is required"。
+
+### 生产注意
+
+- 默认口令只是「能跑起来」，对外暴露前改掉；`db` 的 `3306` 端口映射只为宿主机排查，真部署把这行删掉，MySQL 只在内部网络可见。
+- `auto_create` 适合单副本。要扩多副本或需要回滚时，关掉它改用 Alembic 迁移。
+- 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。
 
 ## MCP 工具服务
 
@@ -316,6 +384,8 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `DASHSCOPE_API_KEY` | 否 | — | 百炼密钥；缺失时只跑规则 |
 | `DIFFGUARD_CONFIG` | 否 | `config/models.yaml` | 配置文件路径 |
 | `DIFFGUARD__<分组>__<字段>` | 否 | — | 覆盖任意 YAML 节点，如 `DIFFGUARD__RULES__COMPLEXITY_THRESHOLD=8` |
+| `DIFFGUARD__DATABASE__URL` | 否 | `sqlite+aiosqlite:///./data/diffguard.db` | 业务库 DSN，见下表；置空则完全不落库 |
+| `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` | 否 | 占位符 | 只给 `docker-compose.yml` 用 |
 
 常用参数：
 
@@ -327,6 +397,17 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `rules.complexity_threshold` | `10` | 圈复杂度阈值 |
 | `rules.target_line_only` | `true` | 只对新增行报问题；设为 `false` 时连上下文行一起报 |
 
+业务库参数（`database.*`）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `url` | `sqlite+aiosqlite:///./data/diffguard.db` | 本地零配置默认；Docker 里由 compose 注入 MySQL DSN |
+| `auto_create` | `true` | 启动时建表；多副本部署应关掉改用迁移 |
+| `store_diff` | `true` | 是否连同 diff 原文一起存；关掉省空间，但历史里看不到代码 |
+| `pool_size` / `max_overflow` | `5` / `10` | 连接池；只对非 SQLite 生效 |
+| `pool_recycle_seconds` | `1800` | 连接回收，避开 MySQL 的 `wait_timeout` |
+| `echo` | `false` | 打印 SQL，排查用 |
+
 优先级：环境变量 > `config/models.yaml` > 代码默认值。
 
 ## 项目结构
@@ -334,7 +415,8 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 ```text
 src/diffguard/
   cli.py            命令行入口（review 子命令、退出码）
-  app.py            FastAPI 服务层（/health、/review）
+  app.py            FastAPI 服务层（/health、/review、/reviews）
+  persistence.py    业务库：SQLAlchemy 异步引擎 + review_runs 模型 + 存档读写
   mcp_server.py     MCP 工具服务（4 个 tool）
   graph.py          图编排：build_graph()、run_graph()、review()
   rounds.py         多轮结果的按位置投票合并（P0/P1 并集、P2/P3 多数票）
@@ -351,6 +433,9 @@ src/diffguard/
 config/models.yaml  模型 ID、预算与阈值
 tests/              单测与 fixture
 eval/               标注集（30 用例 / 25 条标注）与评测脚本
+web/                前端源码（React + Vite），构建产物落到 src/diffguard/web/
+Dockerfile          两阶段镜像：Node 编前端 → Python 跑 uvicorn
+docker-compose.yml  app + MySQL 8.4，含健康检查与启动顺序
 ```
 
 ## 接入 CI
