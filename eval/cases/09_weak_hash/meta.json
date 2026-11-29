@@ -1,0 +1,15 @@
+{
+  "id": "09_weak_hash",
+  "title": "feat: 口令校验工具",
+  "kind": "vuln",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/hashing.py",
+      "line": 7,
+      "category": "security",
+      "severity": "P2",
+      "note": "MD5 做口令摘要"
+    }
+  ]
+}

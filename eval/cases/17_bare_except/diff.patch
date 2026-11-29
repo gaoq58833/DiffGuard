@@ -1,0 +1,16 @@
+diff --git a/app/alerting.py b/app/alerting.py
+index 3f2f6b4..9dc2caf 100644
+--- a/app/alerting.py
++++ b/app/alerting.py
+@@ -3,3 +3,11 @@
+ import logging
+ 
+ logger = logging.getLogger(__name__)
++
++
++def report(event: dict) -> bool:
++    try:
++        logger.info("event=%s", event)
++        return True
++    except:
++        return False

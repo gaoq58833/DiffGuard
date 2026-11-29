@@ -1,0 +1,19 @@
+diff --git a/app/export.py b/app/export.py
+index a823872..fb75263 100644
+--- a/app/export.py
++++ b/app/export.py
+@@ -3,3 +3,14 @@
+ import sqlite3
+ 
+ DB_PATH = "data/shop.db"
++
++
++def export_orders(user_ids: list[int]) -> list[dict]:
++    conn = sqlite3.connect(DB_PATH)
++    cursor = conn.cursor()
++    rows = []
++    for uid in user_ids:
++        cursor.execute("SELECT id, amount FROM orders WHERE user_id = ?", (uid,))
++        rows.extend(cursor.fetchall())
++    conn.close()
++    return [{"id": r[0], "amount": r[1]} for r in rows]

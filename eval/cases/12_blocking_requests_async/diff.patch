@@ -1,0 +1,14 @@
+diff --git a/app/notify.py b/app/notify.py
+index e12002e..f4e5600 100644
+--- a/app/notify.py
++++ b/app/notify.py
+@@ -5,3 +5,9 @@ from fastapi import FastAPI
+ 
+ app = FastAPI()
+ HOOK_URL = "https://hooks.example.com/order"
++
++
++@app.post("/notify/{order_id}")
++async def notify(order_id: str) -> dict:
++    response = requests.get(f"{HOOK_URL}/{order_id}", timeout=5)
++    return {"status": response.status_code}

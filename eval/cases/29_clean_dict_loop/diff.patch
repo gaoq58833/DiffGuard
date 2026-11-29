@@ -1,0 +1,18 @@
+diff --git a/app/summary.py b/app/summary.py
+new file mode 100644
+index 0000000..1441c8f
+--- /dev/null
++++ b/app/summary.py
+@@ -0,0 +1,12 @@
++"""报表汇总。"""
++
++
++def total_amount(rows: list[dict]) -> int:
++    total = 0
++    for row in rows:
++        total += row.get("amount", 0)
++    return total
++
++
++def names(rows: list[dict]) -> list[str]:
++    return [row.get("name", "") for row in rows]

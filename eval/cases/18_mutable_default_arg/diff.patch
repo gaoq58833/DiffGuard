@@ -1,0 +1,18 @@
+diff --git a/app/metrics.py b/app/metrics.py
+new file mode 100644
+index 0000000..d6b3a38
+--- /dev/null
++++ b/app/metrics.py
+@@ -0,0 +1,12 @@
++"""指标累积。"""
++
++
++def append_metric(name: str, bucket: list[str] = []) -> list[str]:
++    bucket.append(name)
++    return bucket
++
++
++def flush(bucket: list[str]) -> int:
++    count = len(bucket)
++    bucket.clear()
++    return count

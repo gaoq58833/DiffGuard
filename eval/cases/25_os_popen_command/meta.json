@@ -1,0 +1,15 @@
+{
+  "id": "25_os_popen_command",
+  "title": "feat: 缩略图生成",
+  "kind": "llm_only",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/thumbs.py",
+      "line": 10,
+      "category": "security",
+      "severity": "P1",
+      "note": "命令拼接注入；规则只覆盖 os.system"
+    }
+  ]
+}

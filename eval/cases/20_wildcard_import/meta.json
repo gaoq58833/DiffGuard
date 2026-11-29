@@ -1,0 +1,15 @@
+{
+  "id": "20_wildcard_import",
+  "title": "feat: 路径工具",
+  "kind": "style",
+  "expect_verdict": "pass",
+  "expected": [
+    {
+      "file": "app/paths.py",
+      "line": 3,
+      "category": "style",
+      "severity": "P3",
+      "note": "通配符导入，P3 不阻断"
+    }
+  ]
+}

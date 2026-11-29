@@ -1,0 +1,15 @@
+{
+  "id": "13_blocking_sleep_async",
+  "title": "feat: 重试退避",
+  "kind": "perf",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/backoff.py",
+      "line": 9,
+      "category": "perf",
+      "severity": "P2",
+      "note": "async 内 time.sleep 阻塞事件循环"
+    }
+  ]
+}

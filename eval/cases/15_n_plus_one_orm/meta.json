@@ -1,0 +1,15 @@
+{
+  "id": "15_n_plus_one_orm",
+  "title": "feat: 文章标签聚合",
+  "kind": "perf",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/tags.py",
+      "line": 11,
+      "category": "perf",
+      "severity": "P2",
+      "note": "ORM 循环查询，N+1"
+    }
+  ]
+}

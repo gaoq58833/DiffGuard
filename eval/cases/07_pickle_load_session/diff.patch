@@ -1,0 +1,15 @@
+diff --git a/app/session.py b/app/session.py
+new file mode 100644
+index 0000000..13300f5
+--- /dev/null
++++ b/app/session.py
+@@ -0,0 +1,9 @@
++"""会话恢复。"""
++
++import base64
++import pickle
++
++
++def load_session(raw: str) -> dict:
++    payload = base64.b64decode(raw)
++    return pickle.loads(payload)

@@ -1,0 +1,15 @@
+{
+  "id": "07_pickle_load_session",
+  "title": "feat: 会话恢复",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/session.py",
+      "line": 9,
+      "category": "security",
+      "severity": "P1",
+      "note": "不可信输入反序列化"
+    }
+  ]
+}

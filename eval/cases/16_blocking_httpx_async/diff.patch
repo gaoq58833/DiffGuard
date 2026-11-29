@@ -1,0 +1,19 @@
+diff --git a/app/rates.py b/app/rates.py
+new file mode 100644
+index 0000000..48dfb30
+--- /dev/null
++++ b/app/rates.py
+@@ -0,0 +1,13 @@
++"""汇率查询。"""
++
++import httpx
++from fastapi import FastAPI
++
++app = FastAPI()
++RATE_URL = "https://api.example.com/rates"
++
++
++@app.get("/rates/{currency}")
++async def rates(currency: str) -> dict:
++    response = httpx.get(f"{RATE_URL}?base={currency}", timeout=3)
++    return response.json()

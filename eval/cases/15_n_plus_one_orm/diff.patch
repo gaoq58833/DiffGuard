@@ -1,0 +1,19 @@
+diff --git a/app/tags.py b/app/tags.py
+new file mode 100644
+index 0000000..467fece
+--- /dev/null
++++ b/app/tags.py
+@@ -0,0 +1,13 @@
++"""标签聚合。"""
++
++from sqlalchemy.orm import Session
++
++from app.models import Tag
++
++
++def collect_tags(session: Session, article_ids: list[int]) -> dict[int, list[str]]:
++    result = {}
++    for article_id in article_ids:
++        tags = session.query(Tag).filter(Tag.article_id == article_id).all()
++        result[article_id] = [t.name for t in tags]
++    return result

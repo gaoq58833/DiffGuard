@@ -1,0 +1,15 @@
+{
+  "id": "08_yaml_load_config",
+  "title": "feat: 插件清单加载",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/manifest.py",
+      "line": 7,
+      "category": "security",
+      "severity": "P1",
+      "note": "yaml.load 未指定 SafeLoader"
+    }
+  ]
+}

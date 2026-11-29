@@ -1,0 +1,15 @@
+{
+  "id": "12_blocking_requests_async",
+  "title": "feat: 订单通知回调",
+  "kind": "perf",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/notify.py",
+      "line": 12,
+      "category": "perf",
+      "severity": "P2",
+      "note": "async 内同步 HTTP 调用"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "05_eval_user_input",
+  "title": "feat: 规则表达式求值",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/rules_eval.py",
+      "line": 6,
+      "category": "security",
+      "severity": "P1",
+      "note": "eval 处理外部表达式"
+    }
+  ]
+}

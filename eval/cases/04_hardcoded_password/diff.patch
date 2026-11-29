@@ -1,0 +1,20 @@
+diff --git a/app/settings.py b/app/settings.py
+new file mode 100644
+index 0000000..10f1383
+--- /dev/null
++++ b/app/settings.py
+@@ -0,0 +1,14 @@
++"""数据库连接配置。"""
++
++
++class DatabaseConfig:
++    host = "127.0.0.1"
++    port = 5432
++    user = "report"
++    password = "Pr0d-Passw0rd-2026"
++    pool_size = 10
++
++
++def dsn() -> str:
++    cfg = DatabaseConfig()
++    return f"postgresql://{cfg.user}:{cfg.password}@{cfg.host}:{cfg.port}/report"

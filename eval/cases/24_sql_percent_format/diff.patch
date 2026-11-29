@@ -1,0 +1,21 @@
+diff --git a/app/report_query.py b/app/report_query.py
+new file mode 100644
+index 0000000..e082113
+--- /dev/null
++++ b/app/report_query.py
+@@ -0,0 +1,15 @@
++"""报表查询。"""
++
++import sqlite3
++
++DB_PATH = "data/report.db"
++
++
++def users_by_department(department: str) -> list[tuple]:
++    conn = sqlite3.connect(DB_PATH)
++    cursor = conn.cursor()
++    sql = "SELECT id, name FROM users WHERE dept = '%s'" % department
++    cursor.execute(sql)
++    rows = cursor.fetchall()
++    conn.close()
++    return rows

@@ -1,0 +1,15 @@
+{
+  "id": "02_sql_injection_fstring",
+  "title": "feat: 订单搜索接口",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/orders.py",
+      "line": 11,
+      "category": "security",
+      "severity": "P0",
+      "note": "f-string 拼接 SQL"
+    }
+  ]
+}

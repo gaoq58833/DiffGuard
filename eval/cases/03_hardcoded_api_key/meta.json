@@ -1,0 +1,15 @@
+{
+  "id": "03_hardcoded_api_key",
+  "title": "feat: 第三方支付客户端",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/pay.py",
+      "line": 5,
+      "category": "security",
+      "severity": "P1",
+      "note": "硬编码 API Key"
+    }
+  ]
+}

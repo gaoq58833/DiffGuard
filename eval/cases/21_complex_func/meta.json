@@ -1,0 +1,15 @@
+{
+  "id": "21_complex_func",
+  "title": "feat: 数值分类工具",
+  "kind": "style",
+  "expect_verdict": "pass",
+  "expected": [
+    {
+      "file": "app/classify.py",
+      "line": 4,
+      "category": "style",
+      "severity": "P3",
+      "note": "圈复杂度 13 超过阈值，P3 不阻断"
+    }
+  ]
+}

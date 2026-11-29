@@ -1,0 +1,19 @@
+diff --git a/app/pay.py b/app/pay.py
+new file mode 100644
+index 0000000..75ccc64
+--- /dev/null
++++ b/app/pay.py
+@@ -0,0 +1,13 @@
++"""第三方支付客户端。"""
++
++import requests
++
++API_KEY = "sk-live-8f3a2b1c9d4e6f70"
++ENDPOINT = "https://api.example.com/v1/charge"
++
++
++def charge(order_id: str, amount: int) -> dict:
++    headers = {"Authorization": f"Bearer {API_KEY}"}
++    resp = requests.post(ENDPOINT, json={"order": order_id, "amount": amount}, headers=headers)
++    resp.raise_for_status()
++    return resp.json()

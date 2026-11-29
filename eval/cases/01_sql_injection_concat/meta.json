@@ -1,0 +1,15 @@
+{
+  "id": "01_sql_injection_concat",
+  "title": "feat: 按 uid 查询用户",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/db.py",
+      "line": 11,
+      "category": "security",
+      "severity": "P0",
+      "note": "字符串拼接构造 SQL，注入风险"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+diff --git a/app/weather.py b/app/weather.py
+new file mode 100644
+index 0000000..d1f32fe
+--- /dev/null
++++ b/app/weather.py
+@@ -0,0 +1,15 @@
++"""天气查询。"""
++
++import httpx
++from fastapi import FastAPI
++
++app = FastAPI()
++WEATHER_API = "https://api.example.com/weather"
++
++
++@app.get("/weather/{city}")
++async def weather(city: str) -> dict:
++    async with httpx.AsyncClient(timeout=5) as client:
++        response = await client.get(f"{WEATHER_API}?city={city}")
++    response.raise_for_status()
++    return response.json()

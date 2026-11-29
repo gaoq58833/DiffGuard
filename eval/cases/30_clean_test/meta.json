@@ -1,0 +1,7 @@
+{
+  "id": "30_clean_test",
+  "title": "test: 文本工具单测",
+  "kind": "clean",
+  "expect_verdict": "pass",
+  "expected": []
+}

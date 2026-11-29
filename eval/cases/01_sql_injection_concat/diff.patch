@@ -1,0 +1,21 @@
+diff --git a/app/db.py b/app/db.py
+new file mode 100644
+index 0000000..dd1ce57
+--- /dev/null
++++ b/app/db.py
+@@ -0,0 +1,15 @@
++"""用户数据访问层。"""
++
++import sqlite3
++
++DB_PATH = "data/app.db"
++
++
++def get_user_by_uid(uid: str) -> dict | None:
++    conn = sqlite3.connect(DB_PATH)
++    cursor = conn.cursor()
++    sql = "SELECT id, name, email FROM users WHERE id = " + uid
++    cursor.execute(sql)
++    row = cursor.fetchone()
++    conn.close()
++    return None if row is None else {"id": row[0], "name": row[1]}

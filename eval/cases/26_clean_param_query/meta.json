@@ -1,0 +1,7 @@
+{
+  "id": "26_clean_param_query",
+  "title": "refactor: 改用参数化查询",
+  "kind": "clean",
+  "expect_verdict": "pass",
+  "expected": []
+}

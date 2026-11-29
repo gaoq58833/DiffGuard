@@ -1,0 +1,14 @@
+diff --git a/app/thumbs.py b/app/thumbs.py
+index 427eeaa..1ec1075 100644
+--- a/app/thumbs.py
++++ b/app/thumbs.py
+@@ -3,3 +3,9 @@
+ import os
+ 
+ WORK_DIR = "/tmp/thumbs"
++
++
++def convert(file_name: str) -> str:
++    target = os.path.join(WORK_DIR, file_name)
++    os.popen("convert " + target + " " + target + ".png").read()
++    return target

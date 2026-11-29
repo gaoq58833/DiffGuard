@@ -1,0 +1,16 @@
+diff --git a/app/reconcile.py b/app/reconcile.py
+new file mode 100644
+index 0000000..6674ace
+--- /dev/null
++++ b/app/reconcile.py
+@@ -0,0 +1,10 @@
++"""对账任务。"""
++
++
++def reconcile(records: list[dict]) -> int:
++    matched = 0
++    for record in records:
++        breakpoint()
++        if record["amount"]:
++            matched += 1
++    return matched

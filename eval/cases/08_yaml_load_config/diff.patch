@@ -1,0 +1,16 @@
+diff --git a/app/manifest.py b/app/manifest.py
+new file mode 100644
+index 0000000..6974c80
+--- /dev/null
++++ b/app/manifest.py
+@@ -0,0 +1,10 @@
++"""插件清单加载。"""
++
++import yaml
++
++
++def load_manifest(stream) -> dict:
++    manifest = yaml.load(stream)
++    if not isinstance(manifest, dict):
++        raise ValueError("manifest 必须是对象")
++    return manifest

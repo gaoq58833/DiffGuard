@@ -1,0 +1,15 @@
+diff --git a/app/cert.py b/app/cert.py
+new file mode 100644
+index 0000000..210d08b
+--- /dev/null
++++ b/app/cert.py
+@@ -0,0 +1,9 @@
++"""证书续期。"""
++
++import subprocess
++
++
++def renew_certificate(domain: str) -> str:
++    cmd = f"certbot renew --cert-name {domain}"
++    result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
++    return result.stdout

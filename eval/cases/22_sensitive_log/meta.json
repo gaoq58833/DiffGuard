@@ -1,0 +1,15 @@
+{
+  "id": "22_sensitive_log",
+  "title": "feat: 登录日志",
+  "kind": "llm_only",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/login.py",
+      "line": 9,
+      "category": "security",
+      "severity": "P1",
+      "note": "明文口令写入日志；规则无对应正则"
+    }
+  ]
+}

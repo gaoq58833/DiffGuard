@@ -43,19 +43,22 @@ def render_markdown(report: ReviewReport, pr_title: str = "") -> str:
     stats = report.stats
     if stats:
         lines.append(
-            f"问题数：{stats.get('final_issues', 0)} "
-            f"(P0 {stats.get('p0', 0)} / P1 {stats.get('p1', 0)} / "
-            f"P2 {stats.get('p2', 0)} / P3 {stats.get('p3', 0)})  "
+            f"缺陷：{stats.get('final_issues', 0)} "
+            f"(P0 {stats.get('p0', 0)} / P1 {stats.get('p1', 0)} / P2 {stats.get('p2', 0)})  "
+            f"可选建议：{stats.get('suggestions', 0)}  "
             f"去重折叠：{stats.get('deduped_issues', 0)}  "
             f"步数：{stats.get('steps', 0)}"
         )
         lines.append("")
 
     if not report.issues:
-        lines.append("未发现问题。")
+        lines.append("未发现需要处理的问题。")
+        if report.suggestions:
+            lines.append("")
+            lines.extend(_render_suggestions(report.suggestions))
         return "\n".join(lines)
 
-    for severity in (Severity.P0, Severity.P1, Severity.P2, Severity.P3):
+    for severity in (Severity.P0, Severity.P1, Severity.P2):
         group = [i for i in report.issues if i.severity is severity]
         if not group:
             continue
@@ -69,4 +72,20 @@ def render_markdown(report: ReviewReport, pr_title: str = "") -> str:
                 f"| {_cell(issue.suggestion or '-')} |"
             )
         lines.append("")
+
+    if report.suggestions:
+        lines.extend(_render_suggestions(report.suggestions))
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _render_suggestions(suggestions: list) -> list[str]:
+    """建议单独成节：不计入定级，也不该和缺陷抢注意力。"""
+    lines = [f"### 可选优化建议（{len(suggestions)}，不影响合并结论）", ""]
+    lines.append("| 位置 | 规则 | 说明 |")
+    lines.append("| --- | --- | --- |")
+    for issue in suggestions:
+        lines.append(
+            f"| `{_cell(issue.location)}` | `{issue.rule_id}` | {_cell(issue.message)} |"
+        )
+    lines.append("")
+    return lines

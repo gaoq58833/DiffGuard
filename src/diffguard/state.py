@@ -31,7 +31,8 @@ class PRReviewState(TypedDict, total=False):
     issues: Annotated[list[Issue], operator.add]
     expert_results: Annotated[list[ExpertResult], operator.add]
     # 汇总节点是唯一写入 final_* 的位置；issues 带 reducer，不能在此覆写
-    final_issues: list[Issue]
+    final_issues: list[Issue]  # 缺陷：P0~P2
+    final_suggestions: list[Issue]  # 建议：P3，不参与定级
     final_verdict: str
 
     # 轨迹组

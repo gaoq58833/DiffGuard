@@ -1,0 +1,33 @@
+diff --git a/app/classify.py b/app/classify.py
+new file mode 100644
+index 0000000..d54d4e4
+--- /dev/null
++++ b/app/classify.py
+@@ -0,0 +1,27 @@
++"""数值分类。"""
++
++
++def classify(value: int) -> str:
++    if value < -100:
++        return "far-negative"
++    if value < -50:
++        return "negative"
++    if value < -10:
++        return "small-negative"
++    if value < 0:
++        return "near-zero-negative"
++    if value == 0:
++        return "zero"
++    if value <= 10:
++        return "near-zero-positive"
++    if value <= 50:
++        return "small-positive"
++    if value <= 100:
++        return "positive"
++    if value <= 500:
++        return "large-positive"
++    if value <= 1000:
++        return "very-large"
++    if value <= 5000:
++        return "huge"
++    return "extreme"

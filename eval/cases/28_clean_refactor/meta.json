@@ -1,0 +1,7 @@
+{
+  "id": "28_clean_refactor",
+  "title": "refactor: 抽出文本规范化",
+  "kind": "clean",
+  "expect_verdict": "pass",
+  "expected": []
+}

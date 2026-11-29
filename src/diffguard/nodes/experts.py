@@ -4,6 +4,7 @@
 关键约束：
 - Agent 是纯函数，只返回增量（issues / trace / steps），不持有状态；
 - 只返回结构化字段，不返回自由长文；
+- 每条发现必须带代码原文（evidence），对不上本次新增行就丢弃；
 - 没有 API Key 时优雅降级为 skipped，保证骨架离线可跑。
 """
 
@@ -49,6 +50,10 @@ class ExpertFinding(BaseModel):
     line: int
     severity: Severity
     message: str
+    evidence: str = Field(
+        default="",
+        description="问题所在行的代码原文，逐字摘自 Diff（不含行号与 +/- 标记），不超过 160 字符",
+    )
     suggestion: str = ""
     confidence: float = 0.6
 
@@ -134,10 +139,15 @@ def build_context(state: PRReviewState, agent: str, budget: int) -> tuple[str, l
 
 
 _CATEGORY_PREFIX = {"security": "SEC", "style": "STY", "perf": "PERF"}
+_ALLOWED_PREFIXES = set(_CATEGORY_PREFIX.values())
+# 模型可以标注跨维度发现（security 专家报了一条规范问题），也可以给规则表里
+# 没有、但语义清楚的名字（SEC_SSRF）。只要求前缀落在三个维度内——否则会出现
+# ERR_LLM_FINDING 这类自创名称，格式合法却无所指，纯噪音。
+_ALLOWED_LLM_IDS = {f"{p}_LLM_FINDING" for p in _ALLOWED_PREFIXES}
 
 
 def _resolve_rule_id(finding: ExpertFinding, category: str, candidates: list[Issue]) -> str:
-    """规则标识只能来自本次候选：已知规则名必须真的命中过，否则退回通用 ID。
+    """规则标识只能来自本次候选，或“三维度前缀 + 合法格式”的模型自有标识。
 
     去重按 (文件, 行号) 归并，不看这个标识；它只决定报告里显示成什么，
     并防止模型给一个规则从未报过的位置挂上规则名（伪造来源）。
@@ -146,20 +156,72 @@ def _resolve_rule_id(finding: ExpertFinding, category: str, candidates: list[Iss
     raw = (finding.rule_id or "").strip().upper()
     if raw in KNOWN_RULE_IDS:
         return raw if any(c.rule_id == raw for c in candidates) else fallback
-    if _RULE_ID_RE.match(raw):
+    if raw in _ALLOWED_LLM_IDS:
+        return raw
+    if _RULE_ID_RE.match(raw) and raw.split("_")[0] in _ALLOWED_PREFIXES:
         return raw
     return fallback
 
 
-def _is_grounded(finding: ExpertFinding, files: list[FileDiff]) -> bool:
-    """幻觉拦截：文件必须存在于输入，行号必须落在本次改动的行范围内。"""
+_WS_RE = re.compile(r"\s+")
+
+# evidence 至少要这么长才算“指向了某行代码”。太短的片段（如 "return"）
+# 会同时命中几十行，等于没有证据。
+_MIN_EVIDENCE_CHARS = 6
+# evidence 定位到的行与模型自报行号的最大距离。超过说明行号是猜的。
+_MAX_LINE_DRIFT = 5
+
+
+def _norm(text: str) -> str:
+    """归一化：去掉空白与 diff 标记，只比较代码内容本身。
+
+    模型抄原文时常带反引号、行首 +、行尾注释，这些都不该影响判定。
+    """
+    return _WS_RE.sub("", text).strip("`*\"'").lstrip("+-").strip("`*\"'")
+
+
+def _anchor_line(finding: ExpertFinding, target: FileDiff) -> int | None:
+    """用 evidence 在新增行里定位真实行号；定位不到返回 None。
+
+    双向包含是为了容忍模型截断（只抄了前半句）或补全（顺手带上下一句）。
+    命中多行时取离自报行号最近的那条，避免挂到同名的其他分支上。
+    """
+    evidence = _norm(finding.evidence)
+    if len(evidence) < _MIN_EVIDENCE_CHARS:
+        return None
+    best: tuple[int, int] | None = None
+    for ln in target.added_lines:
+        if ln.new_lineno is None:
+            continue
+        text = _norm(ln.text)
+        if not text:
+            continue
+        if evidence in text or text in evidence:
+            drift = abs(ln.new_lineno - finding.line)
+            if best is None or drift < best[0]:
+                best = (drift, ln.new_lineno)
+    return best[1] if best else None
+
+
+def _locate(finding: ExpertFinding, files: list[FileDiff]) -> tuple[int | None, str]:
+    """返回 (锚定行号, 丢弃原因)；成功时原因为空串。
+
+    三条判据，任一不成立就丢弃：
+    1. 文件必须出现在本次 diff 里；
+    2. evidence 必须能对上一条新增行——这是防编造的主闸门，
+       模型无法凭想象写出一行并不存在的代码；
+    3. 锚定行与自报行号的距离不超过 _MAX_LINE_DRIFT，否则视为乱报行号。
+    行号以 evidence 为准：模型数错行很常见，代码原文不会错。
+    """
     target = next((f for f in files if f.path == finding.file), None)
-    if target is None:
-        return False
-    added = target.added_linenos()
-    if not added:
-        return False
-    return min(added) - 20 <= finding.line <= max(added) + 20
+    if target is None or not target.added_lines:
+        return None, "unanchored"
+    line = _anchor_line(finding, target)
+    if line is None:
+        return None, "unanchored"
+    if abs(line - finding.line) > _MAX_LINE_DRIFT:
+        return None, "drift"
+    return line, ""
 
 
 def make_expert_node(agent: str, settings: Settings, factory: ModelFactory | None):
@@ -213,10 +275,14 @@ def make_expert_node(agent: str, settings: Settings, factory: ModelFactory | Non
         files = state.get("files", [])
         candidates = [i for i in state.get("candidates", []) if i.category == category]
         issues: list[Issue] = []
-        dropped_hallucination = 0
+        dropped_unanchored = dropped_drift = 0
         for finding in response.findings:
-            if not _is_grounded(finding, files):
-                dropped_hallucination += 1
+            line, reason = _locate(finding, files)
+            if line is None:
+                if reason == "drift":
+                    dropped_drift += 1
+                else:
+                    dropped_unanchored += 1
                 continue
             issues.append(
                 Issue(
@@ -224,17 +290,19 @@ def make_expert_node(agent: str, settings: Settings, factory: ModelFactory | Non
                     category=category,  # type: ignore[arg-type]
                     severity=finding.severity,
                     file=finding.file,
-                    start_line=max(finding.line, 1),
+                    start_line=max(line, 1),
                     message=finding.message,
                     suggestion=finding.suggestion,
                     confidence=finding.confidence,
                     source="llm",
+                    evidence=finding.evidence[:200] or None,
                 )
             )
 
         elapsed = int((time.perf_counter() - started) * 1000)
         detail = (
-            f"issues={len(issues)} dropped_ungrounded={dropped_hallucination} "
+            f"issues={len(issues)} dropped_ungrounded={dropped_unanchored + dropped_drift} "
+            f"unanchored={dropped_unanchored} drift={dropped_drift} "
             f"redacted={redacted} model={settings.model(agent).name}"
         )
         if dropped:

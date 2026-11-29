@@ -1,0 +1,15 @@
+{
+  "id": "19_debug_breakpoint",
+  "title": "feat: 对账任务",
+  "kind": "style",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/reconcile.py",
+      "line": 7,
+      "category": "style",
+      "severity": "P2",
+      "note": "遗留调试断点"
+    }
+  ]
+}

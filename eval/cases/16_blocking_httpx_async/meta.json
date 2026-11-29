@@ -1,0 +1,15 @@
+{
+  "id": "16_blocking_httpx_async",
+  "title": "feat: 汇率查询接口",
+  "kind": "perf",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/rates.py",
+      "line": 12,
+      "category": "perf",
+      "severity": "P2",
+      "note": "async 内 httpx 同步调用"
+    }
+  ]
+}

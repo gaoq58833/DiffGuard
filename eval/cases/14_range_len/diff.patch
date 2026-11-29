@@ -1,0 +1,15 @@
+diff --git a/app/marking.py b/app/marking.py
+new file mode 100644
+index 0000000..1167e0b
+--- /dev/null
++++ b/app/marking.py
+@@ -0,0 +1,9 @@
++"""批量标记。"""
++
++
++def mark_all(flags: list[bool]) -> list[int]:
++    marked = []
++    for i in range(len(flags)):
++        if flags[i]:
++            marked.append(i)
++    return marked

@@ -1,0 +1,17 @@
+diff --git a/tests/test_text.py b/tests/test_text.py
+new file mode 100644
+index 0000000..6d9304b
+--- /dev/null
++++ b/tests/test_text.py
+@@ -0,0 +1,11 @@
++"""文本工具测试。"""
++
++from app.text import normalize, slugify
++
++
++def test_normalize_collapses_spaces() -> None:
++    assert normalize("  a   b  ") == "a b"
++
++
++def test_slugify_lowercases() -> None:
++    assert slugify(" Hello World ") == "hello-world"

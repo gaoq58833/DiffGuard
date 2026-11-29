@@ -1,0 +1,23 @@
+diff --git a/app/text.py b/app/text.py
+new file mode 100644
+index 0000000..d7f0469
+--- /dev/null
++++ b/app/text.py
+@@ -0,0 +1,17 @@
++"""文本工具。"""
++
++import re
++
++_WHITESPACE = re.compile(r"\s+")
++
++
++def normalize(text: str) -> str:
++    collapsed = _WHITESPACE.sub(" ", text)
++    return collapsed.strip()
++
++
++def slugify(text: str) -> str:
++    normalized = normalize(text)
++    if not normalized:
++        return ""
++    return normalized.lower().replace(" ", "-")

@@ -38,13 +38,13 @@ uv run diffguard review --diff tests/fixtures/sample.patch --title "feat: 按 ui
 
 **PR**：feat: 按 uid 查询用户
 **结论**：阻断 (BLOCK)
-问题数：3 (P0 1 / P1 2 / P2 0 / P3 0)
+缺陷：3 (P0 1 / P1 2 / P2 0)  可选建议：0  去重折叠：0  步数：7
 ```
 
 进程退出码为 `2`。跑单测：
 
 ```powershell
-uv run pytest        # 60 passed
+uv run pytest        # 68 passed
 ```
 
 也可以起 HTTP 服务：
@@ -79,7 +79,7 @@ git diff origin/main...HEAD | uv run diffguard review --diff -
 
 退出码：`0` 放行或评论，`2` 阻断。CI 里不需要额外解析输出。
 
-JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`、`stats`、`trace`、`summary`（汇总节点生成的用户评论）、`summary_source`（`llm` / `fallback` / `fallback_rejected`，标明评语由谁产出）。
+JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~P2 缺陷）、`suggestions`（P3 建议，不影响定级）、`stats`、`trace`、`summary`（汇总节点生成的用户评论）、`summary_source`（`llm` / `fallback` / `fallback_rejected`，标明评语由谁产出）。
 
 ## HTTP 服务
 
@@ -155,7 +155,7 @@ parse_diff ──→ static_scan ──→ supervisor
 | 3 派发 | `supervisor` | 决定派发名单（当前恒为三路） | `dispatch` |
 | 4 复核 | 三个专家并行 | 排序、裁剪、脱敏后交给模型，产出问题 + 建议 | `issues`、`expert_results` |
 | 5 屏障 | — | 等全部分支完成，按 reducer 归并 | — |
-| 6 汇总 | `aggregate` | 去重、排序、定级、统计，并生成用户评论 | `final_issues`、`final_verdict`、`stats`、`summary`、`summary_source` |
+| 6 汇总 | `aggregate` | 去重、按严重度分成缺陷与建议两条通道、排序、定级、统计，并生成用户评论 | `final_issues`、`final_suggestions`、`final_verdict`、`stats`、`summary`、`summary_source` |
 | 7 输出 | `report` | Markdown 或 JSON；退出码 0 放行、2 阻断、1 错误 | — |
 
 异步边界：专家节点是 `async def`，等模型返回时不占线程；`parse_diff` 与静态扫描是 CPU 型工作，放在 `asyncio.to_thread` 里；`aggregate` 也为异步节点——`verdict` 由代码计算，评论文字调用模型生成，模型不可用时降级为代码摘要。
@@ -185,7 +185,8 @@ parse_diff ──→ static_scan ──→ supervisor
 | 控制 | `steps` | `int` | 追加（`operator.add`，每次 +1） | 所有节点 |
 | 结论 | `issues` | `list[Issue]` | 追加（`operator.add`） | `static_scan` + 三个专家 |
 | 结论 | `expert_results` | `list[ExpertResult]` | 追加（`operator.add`） | 三个专家 |
-| 结论 | `final_issues` | `list[Issue]` | 覆盖写一次 | **仅** `aggregate` |
+| 结论 | `final_issues` | `list[Issue]` | 覆盖写一次 | **仅** `aggregate`（P0~P2 缺陷） |
+| 结论 | `final_suggestions` | `list[Issue]` | 覆盖写一次 | **仅** `aggregate`（P3 建议，不参与定级） |
 | 结论 | `final_verdict` | `str` | 覆盖写一次 | **仅** `aggregate` |
 | 轨迹 | `trace` | `list[TraceEvent]` | 追加（`operator.add`） | 所有节点 |
 | 出口 | `stats` | `dict[str, int]` | 覆盖写一次 | **仅** `aggregate` |
@@ -228,12 +229,12 @@ parse_diff ──→ static_scan ──→ supervisor
 | 行号精确照抄 | 键里含行号，复用成功但写成 5 而非 6，照样撞不上 |
 | 模型遵守命名约定 | 提示词要求了，但没有机制强制 |
 
-第一条是主因。实测用例 `05_blocking_io`，同一行 `requests.get(...)`（第 4 行）被三路同时报出：
+第一条是主因。实测用例 `12_blocking_requests_async`，同一行 `requests.get(...)`（第 12 行）被三路同时报出：
 
 ```
-perf      PERF_BLOCKING_IO_IN_ASYNC  app/notify.py:4   ← 有候选，复用了
-security  SEC_LLM_FINDING            app/notify.py:4   ← 本类别无候选，只能自己命名
-style     STY_LLM_FINDING            app/notify.py:4   ← 同上
+perf      PERF_BLOCKING_IO_IN_ASYNC  app/notify.py:12   ← 有候选，复用了
+security  SEC_LLM_FINDING            app/notify.py:12   ← 本类别无候选，只能自己命名
+style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 ```
 
 同一个问题，三个 `rule_id`。按 `rule_id` 去重算出来三个键，三条全留；改成按位置后只剩一条。也就是说，`rule_id` 能否撞上取决于“候选是不是同类、行号抄得准不准、模型守不守约定”，这三件都不由代码控制，都在模型手里。
@@ -318,7 +319,7 @@ src/diffguard/
   prompts/              三份专家系统提示 + 汇总评论提示（aggregate.md）
 config/models.yaml  模型 ID、预算与阈值
 tests/              单测与 fixture
-eval/               标注集（9 用例）与评测脚本
+eval/               标注集（30 用例 / 25 条标注）与评测脚本
 ```
 
 ## 接入 CI
@@ -344,53 +345,68 @@ eval/               标注集（9 用例）与评测脚本
 
 ## 评测
 
-`eval/` 是标注集与评测脚本，9 个用例都是「单文件小改动 + 预期问题」。
+`eval/` 是标注集与评测脚本：30 个用例，25 条标注，5 个误报对照（干净代码，期望全空）。
 
-| 类型 | 用例 | 规则能否抓到 |
-| --- | --- | --- |
-| 规则可抓 | 01 SQL 注入、02 硬编码密钥、04 N+1、05 阻塞 IO、06 圈复杂度 | 能 |
-| 规则盲区 | 08 明文密码写日志、09 静默吞异常 | 不能 |
-| 设计边界 | 07 权限绕过 | 不能（`security.md` 明确不判越权） |
-| 误报测试 | 03 干净代码 | 应当全空 |
+| 类型 | 覆盖 | 数量 | 规则能否抓到 |
+| --- | --- | --- | --- |
+| 安全 | SQL 拼接 / f-string、硬编码 Key / 口令、`eval`、`shell=True`、pickle、`yaml.load`、MD5、路径穿越 | 10 | 能 |
+| 性能 | N+1（原生 SQL / ORM）、阻塞 IO（requests / httpx / time.sleep）、`range(len())` | 6 | 能 |
+| 规范 | 裸 except、可变默认参数、调试断点、通配符导入、圈复杂度 | 5 | 能 |
+| 规则盲区 | 明文口令入日志、静默吞异常、`%` 拼接 SQL、`os.popen` 命令拼接 | 4 | 不能 |
+| 误报对照 | 参数化查询、`httpx.AsyncClient`、文本工具重构、dict 循环、单测 | 5 | 应全空 |
+
+用例不是手写的：`eval/build_cases.py` 用真实 git 仓库生成 diff，标注行号由 `anchor` 子串反查，避免手工计数导致的行号漂移。调整用例后重新生成即可，不要手改 `diff.patch`。
 
 ```bash
-uv run python eval/run_eval.py              # LLM 链路 + 规则基线
-uv run python eval/run_eval.py --rules-only # 只跑规则
+uv run python eval/build_cases.py            # 重新生成 30 个用例
+uv run python eval/run_eval.py               # LLM 链路 + 规则基线
+uv run python eval/run_eval.py --rules-only  # 只跑规则
 ```
 
 每次运行都会在 `eval/results/` 下写一个带时间戳的 JSON，作为基线快照的 `eval/results/baseline.json` 入库，其余时间戳文件在 `.gitignore` 中忽略，避免每次跑完都产生工作区噪音。
 
-指标口径：
+指标口径（双轨）：
 
-- **召回**：标注问题中，被报告以「同文件 + 行号 ±2 + 同类别」命中的比例
-- **精确**：命中 /（命中 + 未匹配）；未匹配含两类——纯噪音，以及同一问题在相邻行被重复上报（位置键只折叠同一行）
-- **结论一致**：`verdict` 与标注一致
-- **幻觉率**：被 `_is_grounded` 丢弃的条数 / 模型产出的总条数
+- **召回**：标注问题中，被报告以「同文件 + 行号 ±2 + 同类别」命中的比例。缺陷与建议**都算**——分层是为了展示，不该因为把问题降级成 P3 就白丢一次命中
+- **缺陷精确率（主指标）**：报告里 P0~P2 的条数中能对上标注的比例，纯报告侧口径（分子分母同源）。P3 建议不进这个分母——命名、注释这类问题的对错取决于团队约定，混进来会让指标失真，也会激励模型少说话换取高分
+- **建议占比**：P3 条数 / 报告总数，衡量报告有多吵，与缺陷精确率分开看
+- **结论一致**：每个用例审完只落一个三档结论（`P0` 或有 `P1` → `block`；有 `P2` → `comment`；否则 `pass`，见 `report.decide_verdict`），该档位与标注的 `expect_verdict` 相同即算一次一致。分母是**用例数**（30），不是标注条数也不是报告条数——一个用例里错 10 条和错 1 条同样只扣一票；`P3` 不影响定级，多报建议不改变这一档
+- **幻觉率**：被引用锚定拦下的条数 / 模型产出的总条数。拦下条件是 `evidence` 对不上本次新增的任何一行代码，或对上了但自报行号偏出 5 行以上
 - **降级率**：三个专家中 `status=error` 的比例
 
-2026-11-28 基线（`qwen3.7-max` / `qwen3.8-flash` / `qwen3.7-plus`，均关闭思考）：
+分层只看严重度，不看来源：规则自己也产 P3（`PERF_RANGE_LEN`、`STY_WILDCARD_IMPORT`、`STY_COMPLEX_FUNC`），它们和模型的 P3 一样进 `suggestions`，不参与缺陷精确率。规则基线的 `14`/`20`/`21` 三个用例因此是「命中 1/1、缺陷 0/0、建议 1」。
+
+2026-11-29 基线（`qwen3.7-max` / `qwen3.8-flash` / `qwen3.7-plus`，均关闭思考）：
 
 | 指标 | 规则基线 | LLM 链路 |
 | --- | --- | --- |
-| 召回 | 0.625 | **0.875** |
-| 精确 | 1.000 | 0.438 |
-| 结论一致 | 0.667 | **0.889** |
-| 幻觉率 | — | 0.000 |
+| 召回 | 0.840（21/25） | **1.000（25/25）** |
+| 缺陷精确率 | **0.947（18/19）** | 0.676（23/34） |
+| 建议占比 | 0.136（3/22） | 0.277（13/47） |
+| 结论一致 | 0.833（25/30） | **0.933（28/30）** |
+| 幻觉率 | — | 0.043（3/69） |
 | 专家降级率 | — | 0.000 |
-| 平均耗时 | 7 ms | 7.4 s |
+| 平均耗时 | 8 ms | 6.8 s |
 
-LLM 的增量集中在两个规则盲区：明文密码入日志（判 P1，block）、静默吞异常（判 P2，comment）。代价是 16 条报告里 9 条未匹配标注，基本来自 `style` 的 P2/P3 噪音。
+三个可读结论：
 
-去重按位置归并之前，同样的评测集是「精确 0.304 / 结论一致 0.778」，未匹配里有一半是不同维度的专家在同一行重复报同一个问题（三个 `rule_id` 对应同一行代码）；那条把 `async` 里 `requests.get` 判成 P1 的有害误报，也是靠归并到规则命中那一行消掉的（`stats.suppressed_llm` 记了 3 条）。
+1. **模型的增量仍然集中在规则的结构性盲区。** 4 个规则盲区用例（22/23/24/25）全部命中，召回 1.000。这 4 条分别依赖：口令落日志的风险语义、`except Exception: pass` 的吞异常模式、`%` 拼接 SQL、`os.popen` 的命令拼接——都不是正则能稳定覆盖的。
+2. **分层把噪音挪出了主列表。** 报告从 68 条降到 47 条：主列表 34 条缺陷、13 条建议。缺陷精确率从 0.385（P3 混算时）提到 0.676，同时召回与结论一致率都没掉。剩下的 11 条缺陷误报全部是 P2，且几乎都是模型把"建议"标成了 P2（例如 `02` 的重复查询、`11` 的两条风格意见），属于定级偏松而非定位错误。
+3. **引用锚定拦下了 3 条（4.3%）**，`27_clean_async_client` 里那条 SSRF 误判不再出现；仍有两处结论不一致：`26_clean_param_query` 因模型把"连接未用 `with`"标成 P2 而升为评论，`29_clean_dict_loop` 是规则把 `dict.get()` 当成 N+1（模型删不掉规则命中，见「限制」）。
+
+按用例类型的噪音分布：`vuln` 9、`perf` 4、`llm_only` 5、`clean` 3、`style` 0。`style` 类用例已经清零——规则在那几行命中的，模型复述被位置归并折叠；模型自己也不再对命名、可读性额外输出。
 
 ## 限制
 
 - M1 只做单轮审查，不做跨文件数据流分析。
 - `verdict` 始终是确定性代码计算；用户评论（`summary`）由模型生成，模型失败时降级为代码摘要，不影响结论。评语里若出现与结论相反的表态（`block` 时说"可以合并"、`pass` 时说"必须阻断"），会被词表护栏丢弃并降级，`summary_source` 标记为 `fallback_rejected`。
 - 专家对静态候选的「否定」不会移除该条命中：候选在 `static_scan` 阶段已写入 `issues`。
+- 报告分两条通道：`issues`（P0~P2 缺陷）与 `suggestions`（P3 建议）。P3 不影响 `verdict`，也不进缺陷精确率。模型如果把建议标成 P2，会污染缺陷通道——当前 11 条缺陷误报里多数属于定级偏松，不是定位错误。
+- 引用锚定是硬闸门：`evidence` 必须逐字对上本次新增的某一行，且自报行号与锚定行相差不超过 5 行，否则整条丢弃（计入 `dropped_ungrounded`）。代价是模型只写概括、不抄原文时，真问题也会被丢掉——宁可丢一条没定位到代码的发现，也不放一条编造的进来。
 - 去重按 `(文件, 行号)` 归并：模型在规则已命中的行上再报一条会被丢弃，被丢弃条数见 `stats.suppressed_llm`。若同一行真有两个不同问题，模型那条救不回来——只能靠规则自身覆盖同一行上的第二个问题。
+- 规则 N+1 检测按文本模式匹配「循环体内出现查询调用」，`.get(` 与 `.filter(` 都在模式内，因此字典 `.get()` 会被误判为查询（用例 `29_clean_dict_loop`）。修法是改走 AST 判断调用接收者，而非放宽或收紧正则。
 - 服务层只有并发限流，没有鉴权，只应监听内网或置于反向代理之后。
-- 评测集与门禁指标在 M2 补齐。
+- 评测集 30 例、单次运行，指标用来看方向与回归，不足以作为对外 SLA；门禁侧的误报率上限在 M2 落地。
 
 ## 许可证
 

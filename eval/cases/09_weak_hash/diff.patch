@@ -1,0 +1,18 @@
+diff --git a/app/hashing.py b/app/hashing.py
+new file mode 100644
+index 0000000..06acd27
+--- /dev/null
++++ b/app/hashing.py
+@@ -0,0 +1,12 @@
++"""口令校验。"""
++
++import hashlib
++
++
++def hash_password(pwd: str, salt: str) -> str:
++    digest = hashlib.md5((salt + pwd).encode()).hexdigest()
++    return digest
++
++
++def verify(pwd: str, salt: str, expected: str) -> bool:
++    return hash_password(pwd, salt) == expected

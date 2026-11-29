@@ -103,8 +103,17 @@ class ExpertResult(BaseModel):
 
 
 class ReviewReport(BaseModel):
+    """一次审查的完整产出。
+
+    issues 与 suggestions 分两条通道：
+    - issues：P0~P2，必须处理的缺陷，参与定级与缺陷精确率；
+    - suggestions：P3，可选优化建议，不参与定级，单独列出。
+    这样“报告里有多少必须改的”和“模型额外提了多少建议”可以分开度量。
+    """
+
     verdict: Verdict
     issues: list[Issue] = Field(default_factory=list)
+    suggestions: list[Issue] = Field(default_factory=list)
     stats: dict[str, int] = Field(default_factory=dict)
     trace: list[TraceEvent] = Field(default_factory=list)
     summary: str = ""  # 汇总节点生成的用户评论

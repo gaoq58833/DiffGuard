@@ -1,0 +1,16 @@
+diff --git a/app/backoff.py b/app/backoff.py
+new file mode 100644
+index 0000000..fd15424
+--- /dev/null
++++ b/app/backoff.py
+@@ -0,0 +1,10 @@
++"""限流与退避。"""
++
++import asyncio
++import time
++
++
++async def throttle(attempt: int) -> None:
++    if attempt > 0:
++        time.sleep(2**attempt)
++    await asyncio.sleep(0)

@@ -1,0 +1,15 @@
+{
+  "id": "24_sql_percent_format",
+  "title": "feat: 部门用户报表",
+  "kind": "llm_only",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/report_query.py",
+      "line": 11,
+      "category": "security",
+      "severity": "P0",
+      "note": "% 格式化拼 SQL；规则的拼接模式未覆盖 % 后接变量"
+    }
+  ]
+}

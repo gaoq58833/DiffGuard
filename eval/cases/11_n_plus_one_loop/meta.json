@@ -1,0 +1,15 @@
+{
+  "id": "11_n_plus_one_loop",
+  "title": "feat: 订单列表导出增加明细",
+  "kind": "perf",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/export.py",
+      "line": 13,
+      "category": "perf",
+      "severity": "P2",
+      "note": "循环内逐条查询，N+1"
+    }
+  ]
+}

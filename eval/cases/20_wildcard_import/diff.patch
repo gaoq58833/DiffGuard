@@ -1,0 +1,15 @@
+diff --git a/app/paths.py b/app/paths.py
+new file mode 100644
+index 0000000..1583393
+--- /dev/null
++++ b/app/paths.py
+@@ -0,0 +1,9 @@
++"""文件工具。"""
++
++from os.path import *
++
++BASE = "/srv/data"
++
++
++def resolve(name: str) -> str:
++    return join(BASE, basename(name))

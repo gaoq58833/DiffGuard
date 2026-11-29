@@ -1,0 +1,15 @@
+{
+  "id": "14_range_len",
+  "title": "feat: 批量标记",
+  "kind": "perf",
+  "expect_verdict": "pass",
+  "expected": [
+    {
+      "file": "app/marking.py",
+      "line": 6,
+      "category": "perf",
+      "severity": "P3",
+      "note": "range(len()) 遍历，P3 不阻断"
+    }
+  ]
+}

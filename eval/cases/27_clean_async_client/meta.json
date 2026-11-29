@@ -1,0 +1,7 @@
+{
+  "id": "27_clean_async_client",
+  "title": "feat: 城市天气接口",
+  "kind": "clean",
+  "expect_verdict": "pass",
+  "expected": []
+}

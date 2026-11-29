@@ -1,0 +1,19 @@
+diff --git a/app/download.py b/app/download.py
+new file mode 100644
+index 0000000..55c848c
+--- /dev/null
++++ b/app/download.py
+@@ -0,0 +1,13 @@
++"""附件下载。"""
++
++import os
++
++from flask import request, send_file
++
++BASE_DIR = "/srv/attachments"
++
++
++def download() -> object:
++    name = request.args["name"]
++    path = os.path.join(BASE_DIR, request.args["name"])
++    return send_file(path)

@@ -1,0 +1,15 @@
+{
+  "id": "06_subprocess_shell_true",
+  "title": "feat: 证书续期脚本",
+  "kind": "vuln",
+  "expect_verdict": "block",
+  "expected": [
+    {
+      "file": "app/cert.py",
+      "line": 8,
+      "category": "security",
+      "severity": "P1",
+      "note": "shell=True 拼接外部输入"
+    }
+  ]
+}

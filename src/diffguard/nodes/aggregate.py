@@ -14,7 +14,7 @@ from ..config import Settings
 from ..models import ModelFactory
 from ..prompts import load_prompt
 from ..report import decide_verdict
-from ..schemas import Issue, TraceEvent, Verdict
+from ..schemas import Issue, Severity, TraceEvent, Verdict
 from ..state import PRReviewState
 
 
@@ -87,6 +87,19 @@ def _render_for_summary(verdict_label: str, issues: list[Issue]) -> str:
     return "\n".join(lines)
 
 
+def split_by_severity(issues: list[Issue]) -> tuple[list[Issue], list[Issue]]:
+    """按“是否影响合并”切成缺陷与建议两条通道。
+
+    P0~P2 是必须处理的缺陷，进主列表、参与定级、参与精确率；
+    P3 是可选的优化建议，单独成列，不参与定级也不参与缺陷精确率——
+    命名、注释这类问题的对错取决于团队约定，混进缺陷分母会让指标失真，
+    也会激励模型为了避责而少说话。
+    """
+    findings = [i for i in issues if i.severity is not Severity.P3]
+    suggestions = [i for i in issues if i.severity is Severity.P3]
+    return findings, suggestions
+
+
 # 评语一致性护栏：模型只负责解释，不得反向表态。
 # 词表刻意保守——只收明确的表态短语，不做语义猜测；并做一层否定豁免，
 # "不建议直接合并" 前面有 "不"，不判为冲突。
@@ -146,11 +159,12 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
     async def aggregate_node(state: PRReviewState) -> dict:
         started = time.perf_counter()
         raw = state.get("issues", [])
-        final, suppressed = _dedupe_with_stats(raw)
+        merged, suppressed = _dedupe_with_stats(raw)
+        findings, suggestions = split_by_severity(merged)
         verdict = decide_verdict(
-            final, p1_block_threshold=settings.verdict.p1_block_threshold
+            findings, p1_block_threshold=settings.verdict.p1_block_threshold
         )
-        summary = _fallback_summary(verdict.label, final)
+        summary = _fallback_summary(verdict.label, findings)
         source = "fallback"
         note = "未配置模型，评语由代码生成"
         note_kind = "skip"
@@ -161,7 +175,7 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
                 response = await llm.ainvoke(
                     [
                         SystemMessage(content=load_prompt("aggregate.md")),
-                        HumanMessage(content=_render_for_summary(verdict.label, final)),
+                        HumanMessage(content=_render_for_summary(verdict.label, findings)),
                     ]
                 )
             except Exception as exc:  # 摘要失败不影响结论，降级为代码摘要
@@ -184,20 +198,23 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
         elapsed = int((time.perf_counter() - started) * 1000)
         stats = {
             "raw_issues": len(raw),
-            "deduped_issues": len(raw) - len(final),
+            "deduped_issues": len(raw) - len(merged),
             "suppressed_llm": suppressed,
-            "final_issues": len(final),
-            "p0": sum(1 for i in final if i.severity.value == "P0"),
-            "p1": sum(1 for i in final if i.severity.value == "P1"),
-            "p2": sum(1 for i in final if i.severity.value == "P2"),
-            "p3": sum(1 for i in final if i.severity.value == "P3"),
+            "final_issues": len(findings),
+            "suggestions": len(suggestions),
+            "p0": sum(1 for i in findings if i.severity.value == "P0"),
+            "p1": sum(1 for i in findings if i.severity.value == "P1"),
+            "p2": sum(1 for i in findings if i.severity.value == "P2"),
             "steps": state.get("steps", 0) + 1,  # 含汇总节点自身
         }
         trace = [
             TraceEvent(
                 node="aggregate",
                 kind="aggregate",
-                detail=f"verdict={verdict.value} stats={stats} summary_source={source}",
+                detail=(
+                    f"verdict={verdict.value} findings={len(findings)} "
+                    f"suggestions={len(suggestions)} stats={stats} summary_source={source}"
+                ),
                 elapsed_ms=elapsed,
             )
         ]
@@ -205,7 +222,8 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
             trace.append(TraceEvent(node="aggregate", kind=note_kind, detail=note))
 
         return {
-            "final_issues": final,
+            "final_issues": findings,
+            "final_suggestions": suggestions,
             "final_verdict": verdict.value,
             "summary": summary,
             "summary_source": source,

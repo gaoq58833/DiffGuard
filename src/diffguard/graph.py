@@ -80,6 +80,7 @@ async def run_graph(
     return ReviewReport(
         verdict=Verdict(state.get("final_verdict", "pass")),
         issues=state.get("final_issues", []),
+        suggestions=state.get("final_suggestions", []),
         stats=state.get("stats", {}),
         trace=state.get("trace", []),
         summary=state.get("summary", ""),

@@ -1,0 +1,12 @@
+diff --git a/app/rules_eval.py b/app/rules_eval.py
+new file mode 100644
+index 0000000..638ba98
+--- /dev/null
++++ b/app/rules_eval.py
+@@ -0,0 +1,6 @@
++"""规则表达式求值。"""
++
++
++def evaluate_rule(expression: str, context: dict) -> bool:
++    scope = dict(context)
++    return bool(eval(expression, scope))

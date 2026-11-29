@@ -1,0 +1,15 @@
+{
+  "id": "18_mutable_default_arg",
+  "title": "feat: 指标批次累积",
+  "kind": "style",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/metrics.py",
+      "line": 4,
+      "category": "style",
+      "severity": "P2",
+      "note": "可变对象作默认参数"
+    }
+  ]
+}

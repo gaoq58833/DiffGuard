@@ -1,0 +1,7 @@
+{
+  "id": "29_clean_dict_loop",
+  "title": "feat: 报表汇总",
+  "kind": "clean",
+  "expect_verdict": "pass",
+  "expected": []
+}

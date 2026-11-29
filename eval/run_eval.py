@@ -5,12 +5,16 @@
     uv run python eval/run_eval.py --llm-only   # 只跑 LLM
     uv run python eval/run_eval.py --rules-only # 只跑规则
 
-指标口径：
-- 召回：标注的预期问题中，被最终报告以「同文件 + 行号 ±2 + 同类别」命中的比例
-- 精确：命中数 / (命中数 + 未匹配的报告数)；未匹配即误报代理
-- 结论一致：verdict 与 meta.expect_verdict 相同
-- 幻觉率：被 _is_grounded 丢弃的条数 / 模型产出的总条数
-- 降级率：三个专家中 status=error 的比例
+指标口径（双轨）：
+- 召回：标注的预期问题中，被最终报告（缺陷 + 建议）以「同文件 + 行号 ±2 + 同类别」
+  命中的比例。建议也计入召回，否则把问题降级成 P3 就会白丢一次命中。
+- 缺陷精确率（主指标）：报告里 P0~P2 的条数中，能对上标注的比例。纯报告侧口径，
+  分子分母同源，重复报告不会凭空消失；P3 建议不进这个分母。
+- 建议占比：P3 条数 / 报告总数，衡量报告有多吵，与缺陷精确率分开看。
+- 历史口径 precision：命中数 / (命中数 + 未匹配数)，只写进 JSON 供旧快照对比，不打印。
+- 结论一致：verdict 与 meta.expect_verdict 相同。
+- 幻觉率：被引用锚定拦下的条数 / 模型产出的总条数（evidence 对不上新增行即拦下）。
+- 降级率：三个专家中 status=error 的比例。
 """
 
 from __future__ import annotations
@@ -41,12 +45,15 @@ def load_cases() -> list[dict]:
         if not d.is_dir():
             continue
         meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-        meta["diff"] = (d / "diff.patch").read_text(encoding="utf-8")
+        meta["diff"] = (d / "patch.diff" if (d / "patch.diff").exists() else d / "diff.patch").read_text(
+            encoding="utf-8"
+        )
         cases.append(meta)
     return cases
 
 
 def _matches(exp: dict, issues: list) -> bool:
+    """标注视角：这条预期是否被某条报告命中。"""
     return any(
         i.file == exp["file"]
         and abs(i.start_line - exp["line"]) <= LINE_TOLERANCE
@@ -55,12 +62,30 @@ def _matches(exp: dict, issues: list) -> bool:
     )
 
 
+def _issue_matched(issue, expected: list[dict]) -> bool:
+    """报告视角：这条报告是否能对上任意一条标注。"""
+    return any(
+        issue.file == e["file"]
+        and abs(issue.start_line - e["line"]) <= LINE_TOLERANCE
+        and issue.category == e["category"]
+        for e in expected
+    )
+
+
 def score(case: dict, report) -> dict:
-    issues = report.issues
+    findings = report.issues  # P0~P2
+    suggestions = report.suggestions  # P3
+    everything = [*findings, *suggestions]
     expected = case.get("expected", [])
 
-    hits = [e for e in expected if _matches(e, issues)]
-    unmatched = [i for i in issues if not any(_matches(e, [i]) for e in expected)]
+    # 召回在“缺陷 + 建议”的并集上算：分层是为了展示，不该改变覆盖率
+    hits = [e for e in expected if _matches(e, everything)]
+    unmatched = [i for i in everything if not _issue_matched(i, expected)]
+
+    defect_matched = [i for i in findings if _issue_matched(i, expected)]
+    # 缺陷侧未匹配：需要人工裁定“是真的漏标，还是模型判断错了”
+    defect_unmatched = [i for i in findings if not _issue_matched(i, expected)]
+    suggestion_unmatched = [i for i in suggestions if not _issue_matched(i, expected)]
 
     llm_issues = dropped = 0
     errors = 0
@@ -80,10 +105,29 @@ def score(case: dict, report) -> dict:
         "verdict_ok": report.verdict.value == case["expect_verdict"],
         "expected_n": len(expected),
         "hits": len(hits),
-        "reported_n": len(issues),
+        "defect_n": len(findings),
+        "defect_matched": len(defect_matched),
+        "suggestion_n": len(suggestions),
+        "reported_n": len(everything),
         "unmatched": [
-            {"rule_id": i.rule_id, "file": i.file, "line": i.start_line, "severity": i.severity.value}
-            for i in unmatched
+            {
+                "rule_id": i.rule_id,
+                "file": i.file,
+                "line": i.start_line,
+                "severity": i.severity.value,
+                "channel": "defect",
+            }
+            for i in defect_unmatched
+        ]
+        + [
+            {
+                "rule_id": i.rule_id,
+                "file": i.file,
+                "line": i.start_line,
+                "severity": i.severity.value,
+                "channel": "suggestion",
+            }
+            for i in suggestion_unmatched
         ],
         "llm_issues": llm_issues,
         "dropped": dropped,
@@ -113,6 +157,9 @@ def summarize(rows: list[dict]) -> dict:
     hits = sum(r["hits"] for r in ok)
     reported = sum(r["reported_n"] for r in ok)
     unmatched = sum(len(r["unmatched"]) for r in ok)
+    defect_n = sum(r["defect_n"] for r in ok)
+    defect_matched = sum(r["defect_matched"] for r in ok)
+    suggestion_n = sum(r["suggestion_n"] for r in ok)
     llm_total = sum(r["llm_issues"] for r in ok)
     dropped = sum(r["dropped"] for r in ok)
     errors = sum(r["expert_errors"] for r in ok)
@@ -122,6 +169,15 @@ def summarize(rows: list[dict]) -> dict:
         "cases": len(rows),
         "errors": len(rows) - len(ok),
         "recall": round(hits / expected_total, 3) if expected_total else None,
+        # 主指标：只看 P0~P2，纯报告侧口径
+        "defect_precision": round(defect_matched / defect_n, 3) if defect_n else None,
+        "defect_reported": defect_n,
+        "defect_matched": defect_matched,
+        "defect_unmatched": defect_n - defect_matched,
+        # 建议通道：不进主指标，单独观测
+        "suggestions": suggestion_n,
+        "suggestion_ratio": round(suggestion_n / reported, 3) if reported else 0.0,
+        # 历史口径，保留用于和旧快照对比
         "precision": round(hits / (hits + unmatched), 3) if (hits + unmatched) else None,
         "verdict_accuracy": round(sum(r["verdict_ok"] for r in ok) / n, 3),
         "hallucination_rate": round(dropped / (llm_total + dropped), 3) if (llm_total + dropped) else 0.0,
@@ -136,7 +192,7 @@ def summarize(rows: list[dict]) -> dict:
 
 def print_table(title: str, rows: list[dict], s: dict) -> None:
     print(f"\n=== {title} ===")
-    print(f"{'case':<20}{'kind':<10}{'期望':<9}{'实际':<9}{'命中':<7}{'报告':<6}{'延迟':>8}")
+    print(f"{'case':<20}{'kind':<10}{'期望':<9}{'实际':<9}{'命中':<7}{'缺陷':<7}{'建议':<6}{'延迟':>8}")
     for r in rows:
         if "error" in r:
             print(f"{r['id']:<20}{'ERROR':<10}{r['error'][:44]}")
@@ -144,7 +200,8 @@ def print_table(title: str, rows: list[dict], s: dict) -> None:
         print(
             f"{r['id']:<20}{r['kind']:<10}{r['expect']:<9}{r['actual']:<9}"
             f"{str(r['hits']) + '/' + str(r['expected_n']):<7}"
-            f"{r['reported_n']:<6}{r['latency_ms'] / 1000:>7.1f}s"
+            f"{str(r['defect_matched']) + '/' + str(r['defect_n']):<7}"
+            f"{r['suggestion_n']:<6}{r['latency_ms'] / 1000:>7.1f}s"
         )
         if not r["verdict_ok"]:
             print(f"{'':<20}↳ 结论不一致")
@@ -154,13 +211,18 @@ def print_table(title: str, rows: list[dict], s: dict) -> None:
     print("\n-- 汇总 --")
     for k in (
         "recall",
-        "precision",
+        "defect_precision",
+        "suggestion_ratio",
         "verdict_accuracy",
         "hallucination_rate",
         "expert_error_rate",
         "avg_latency_ms",
     ):
         print(f"{k:<20}{s[k]}")
+    print(
+        f"{'明细':<20}缺陷 {s['defect_matched']}/{s['defect_reported']}"
+        f"（未匹配 {s['defect_unmatched']}）  建议 {s['suggestions']} 条  报告合计 {s['reported']}"
+    )
 
 
 async def main() -> None:

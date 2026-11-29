@@ -1,0 +1,15 @@
+{
+  "id": "17_bare_except",
+  "title": "feat: 告警上报加兜底",
+  "kind": "style",
+  "expect_verdict": "comment",
+  "expected": [
+    {
+      "file": "app/alerting.py",
+      "line": 12,
+      "category": "style",
+      "severity": "P2",
+      "note": "裸 except 吞掉所有异常"
+    }
+  ]
+}
