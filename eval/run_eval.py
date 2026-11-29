@@ -4,6 +4,7 @@
     uv run python eval/run_eval.py              # LLM 链路 + 规则基线
     uv run python eval/run_eval.py --llm-only   # 只跑 LLM
     uv run python eval/run_eval.py --rules-only # 只跑规则
+    uv run python eval/run_eval.py --rounds 3   # 三轮并行，另出「并集 / 多数票」两个口径
 
 指标口径（双轨），对外只报这五项：
 - 召回率：标注的预期问题中，被最终报告（缺陷 + 建议）以「同文件 + 行号 ±2 + 同类别」
@@ -30,6 +31,7 @@ from pathlib import Path
 
 from diffguard.config import load_settings
 from diffguard.graph import review
+from diffguard.rounds import merge_reports
 
 ROOT = Path(__file__).resolve().parent
 CASES = ROOT / "cases"
@@ -73,7 +75,7 @@ def _issue_matched(issue, expected: list[dict]) -> bool:
     )
 
 
-def score(case: dict, report) -> dict:
+def score(case: dict, report, latency_ms: int) -> dict:
     findings = report.issues  # P0~P2
     suggestions = report.suggestions  # P3
     everything = [*findings, *suggestions]
@@ -134,22 +136,31 @@ def score(case: dict, report) -> dict:
         "dropped": dropped,
         "expert_errors": errors,
         "summary_source": report.summary_source,
-        "latency_ms": case["_latency_ms"],
+        "latency_ms": latency_ms,
     }
 
 
-async def run_one(case: dict, use_llm: bool, settings) -> dict:
-    t0 = time.perf_counter()
-    try:
-        report = await review(case["diff"], case["title"], settings, use_llm=use_llm)
-    except Exception as exc:  # 单个用例失败不中断整轮评测
-        return {
-            "id": case["id"],
-            "error": f"{type(exc).__name__}: {exc}",
-            "_latency_ms": int((time.perf_counter() - t0) * 1000),
-        }
-    case["_latency_ms"] = int((time.perf_counter() - t0) * 1000)
-    return score(case, report)
+async def run_rounds(
+    case: dict, use_llm: bool, settings, rounds: int
+) -> tuple[list, int, str | None]:
+    """并行跑 rounds 轮，返回 (报告列表, 墙钟耗时, 错误信息)。
+
+    轮次并行是为了让延迟只加一次；串行三轮会把 7 s 变成 20 s。
+    并发压力由 asyncio 天然限制在每个用例的轮数内，不会 30 个用例一起打。
+    """
+    started = time.perf_counter()
+    tasks = [
+        review(case["diff"], case["title"], settings, use_llm=use_llm)
+        for _ in range(rounds)
+    ]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    latency = int((time.perf_counter() - started) * 1000)
+    reports = []
+    for item in results:
+        if isinstance(item, Exception):  # 单个用例失败不中断整轮评测
+            return [], latency, f"{type(item).__name__}: {item}"
+        reports.append(item)
+    return reports, latency, None
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -231,6 +242,13 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--llm-only", action="store_true")
     ap.add_argument("--rules-only", action="store_true")
+    ap.add_argument(
+        "--rounds",
+        type=int,
+        choices=(1, 3),
+        default=1,
+        help="LLM 轮次。3 轮会同时产出「第 1 轮」「并集」「多数票」三种口径用于对比",
+    )
     args = ap.parse_args()
 
     settings = load_settings()
@@ -238,22 +256,78 @@ async def main() -> None:
         raise SystemExit("DASHSCOPE_API_KEY 未配置，无法评测 LLM 链路")
     cases = load_cases()
 
-    modes = []
+    llm_labels = (
+        ["LLM 链路"] if args.rounds == 1 else ["LLM 第1轮", "3轮并集", "3轮多数票"]
+    )
+    order: list[str] = []
     if not args.rules_only:
-        modes.append(("LLM 链路", True))
+        order.extend(llm_labels)
     if not args.llm_only:
-        modes.append(("规则基线", False))
+        order.append("规则基线")
 
-    payload = {"time": datetime.now().isoformat(timespec="seconds"), "runs": {}}
-    for label, use_llm in modes:
-        rows = []
-        for case in cases:
-            r = await run_one(case, use_llm, settings)
-            rows.append(r)
-            print(f"  {label} · {case['id']} 完成，{r.get('latency_ms', r.get('_latency_ms', 0)) / 1000:.1f}s", flush=True)
-        s = summarize(rows)
-        payload["runs"][label] = {"summary": s, "cases": rows}
-        print_table(label, rows, s)
+    rows: dict[str, list[dict]] = {label: [] for label in order}
+    threshold = settings.verdict.p1_block_threshold
+
+    for case in cases:
+        if not args.rules_only:
+            reports, latency, error = await run_rounds(case, True, settings, args.rounds)
+            if error:
+                for label in llm_labels:
+                    rows[label].append(
+                        {"id": case["id"], "error": error, "latency_ms": latency}
+                    )
+            elif args.rounds == 1:
+                rows["LLM 链路"].append(score(case, reports[0], latency))
+            else:
+                rows["LLM 第1轮"].append(score(case, reports[0], latency))
+                rows["3轮并集"].append(
+                    score(
+                        case,
+                        merge_reports(
+                            reports, strategy="union", p1_block_threshold=threshold
+                        ),
+                        latency,
+                    )
+                )
+                rows["3轮多数票"].append(
+                    score(
+                        case,
+                        merge_reports(
+                            reports, strategy="majority", p1_block_threshold=threshold
+                        ),
+                        latency,
+                    )
+                )
+        if not args.llm_only:
+            reports, latency, error = await run_rounds(case, False, settings, 1)
+            if error:
+                rows["规则基线"].append(
+                    {"id": case["id"], "error": error, "latency_ms": latency}
+                )
+            else:
+                rows["规则基线"].append(score(case, reports[0], latency))
+        print(f"  {case['id']} 完成 {latency / 1000:.1f}s", flush=True)
+
+    payload = {
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "rounds": args.rounds,
+        "runs": {},
+    }
+    for label in order:
+        s = summarize(rows[label])
+        payload["runs"][label] = {"summary": s, "cases": rows[label]}
+        print_table(label, rows[label], s)
+
+    if args.rounds > 1:
+        print("\n=== 轮次对比 ===")
+        print(f"{'口径':<12}{'召回率':<10}{'结论准确':<10}{'缺陷准确':<10}{'幻觉率':<10}{'建议占比':<10}{'耗时':>8}")
+        for label in order:
+            s = payload["runs"][label]["summary"]
+            print(
+                f"{label:<12}{str(s['recall']):<10}{str(s['verdict_accuracy']):<10}"
+                f"{str(s['defect_precision']):<10}{str(s['hallucination_rate']):<10}"
+                f"{str(s['suggestion_ratio']):<10}{s['avg_latency_ms'] / 1000:>7.1f}s"
+            )
 
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"eval_{datetime.now():%Y%m%d_%H%M%S}.json"

@@ -20,6 +20,13 @@ def _build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("--title", default="", help="PR 标题")
     cmd.add_argument("--json", action="store_true", help="输出结构化 JSON")
     cmd.add_argument("--no-llm", action="store_true", help="只跑规则，不调用模型")
+    cmd.add_argument(
+        "--rounds",
+        type=int,
+        choices=(1, 3),
+        default=1,
+        help="LLM 轮次。3 轮并行后按位置投票（P0/P1 并集、P2/P3 多数票），只提稳定性，不提准确率",
+    )
     cmd.add_argument("--out", help="把 markdown 报告写入文件")
     return parser
 
@@ -32,7 +39,14 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
         )
         try:
-            report = asyncio.run(review(diff_text, pr_title=args.title, use_llm=not args.no_llm))
+            report = asyncio.run(
+                review(
+                    diff_text,
+                    pr_title=args.title,
+                    use_llm=not args.no_llm,
+                    rounds=args.rounds,
+                )
+            )
         except TimeoutError:
             sys.stderr.write(
                 "审查超时，可调大 DIFFGUARD__BUDGET__TASK_TIMEOUT_SECONDS\n"

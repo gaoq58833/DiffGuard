@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from .config import load_settings
 from .graph import build_graph, run_graph
+from .rounds import merge_reports
 from .schemas import ReviewReport
 
 
@@ -21,6 +22,12 @@ class ReviewRequest(BaseModel):
     diff: str = Field(min_length=1, description="unified diff 文本")
     pr_title: str = ""
     use_llm: bool = True
+    rounds: int = Field(
+        default=1,
+        ge=1,
+        le=3,
+        description="LLM 轮次。>1 时并行多轮，P0/P1 取并集、P2/P3 取多数票；只提稳定性",
+    )
 
 
 @asynccontextmanager
@@ -52,8 +59,21 @@ async def create_review(payload: ReviewRequest, request: Request) -> ReviewRepor
     settings = request.app.state.settings
     use_llm = payload.use_llm and bool(settings.provider.api_key)
     graph = request.app.state.graph_llm if use_llm else request.app.state.graph_rules
+    rounds = payload.rounds if use_llm else 1  # 规则链路确定，多跑没有意义
     try:
         async with request.app.state.slots:
-            return await run_graph(graph, payload.diff, payload.pr_title, settings)
+            if rounds <= 1:
+                return await run_graph(graph, payload.diff, payload.pr_title, settings)
+            reports = await asyncio.gather(
+                *[
+                    run_graph(graph, payload.diff, payload.pr_title, settings)
+                    for _ in range(rounds)
+                ]
+            )
+            return merge_reports(
+                list(reports),
+                strategy="majority",
+                p1_block_threshold=settings.verdict.p1_block_threshold,
+            )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="审查超时") from exc

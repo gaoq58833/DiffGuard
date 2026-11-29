@@ -19,6 +19,7 @@ DiffGuard 把这三件事拆开：规则做零成本初筛，三个专家 Agent 
 - **送审脱敏**：密钥类命中在发给模型前替换为 `<REDACTED>`。
 - **无 key 降级**：未配置密钥时只跑规则，流程不中断。
 - **HTTP 服务**：与 CLI 共用同一内核，FastAPI 暴露 `/review`，图在启动时编译一次。
+- **可选多轮投票**：`--rounds 3` 并行三轮，P0/P1 取并集、P2/P3 取多数票，用于压低"同一份 diff 两次结果不一致"，默认单轮（收益实测见「多轮审查」）。
 
 ## 快速开始
 
@@ -69,6 +70,7 @@ Invoke-RestMethod http://127.0.0.1:8000/review -Method Post -ContentType 'applic
 | `uv run diffguard review --diff fix.patch --json` | 输出结构化 JSON |
 | `uv run diffguard review --diff fix.patch --out review.md` | 报告写入文件 |
 | `uv run diffguard review --diff fix.patch --no-llm` | 只跑规则，不调模型 |
+| `uv run diffguard review --diff fix.patch --rounds 3` | 三轮并行后投票合并，只提稳定性（见「多轮审查」） |
 | `uv run uvicorn diffguard.app:app --port 8000` | 启动 HTTP 服务 |
 
 从管道读 diff：
@@ -95,6 +97,7 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 | `diff` | string | 必填 | unified diff，不能为空 |
 | `pr_title` | string | `""` | PR 标题 |
 | `use_llm` | bool | `true` | 置 `false` 只跑规则；未配密钥时自动降级 |
+| `rounds` | int | `1` | `1~3`。大于 1 时并行多轮再投票合并，只提稳定性；规则链路忽略此字段 |
 
 服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待；单次审查超过 `budget.task_timeout_seconds` 返回 `504`。
 
@@ -307,6 +310,7 @@ src/diffguard/
   app.py            FastAPI 服务层（/health、/review）
   mcp_server.py     MCP 工具服务（4 个 tool）
   graph.py          图编排：build_graph()、run_graph()、review()
+  rounds.py         多轮结果的按位置投票合并（P0/P1 并集、P2/P3 多数票）
   state.py          全局状态契约与 reducer
   schemas.py        Issue / ExpertResult / Verdict / TraceEvent
   config.py         YAML + 环境变量配置
@@ -397,9 +401,45 @@ uv run python eval/run_eval.py --rules-only  # 只跑规则
 
 按用例类型的噪音分布：`vuln` 9、`perf` 4、`llm_only` 5、`clean` 3、`style` 0。`style` 类用例已经清零——规则在那几行命中的，模型复述被位置归并折叠；模型自己也不再对命名、可读性额外输出。
 
+### 多轮审查（`--rounds 3`，可选）
+
+```bash
+uv run diffguard review --diff pr.patch --rounds 3     # 命令行
+uv run python eval/run_eval.py --rounds 3              # 评测：同时输出单轮/并集/多数票三种口径
+curl -X POST localhost:8000/review -d '{"diff": "...", "rounds": 3}'   # HTTP
+```
+
+多轮并行执行，再按「文件 + 行号 + 类别」投票合并。聚合规则按严重度分开：
+
+| 条目 | 规则 | 理由 |
+| --- | --- | --- |
+| 规则命中 | 直接保留 | 确定性输出，每轮一致，不参与投票 |
+| P0 / P1 | 任一轮报了就算（并集） | 漏放的代价远高于多报一次 |
+| P2 / P3 | 至少 ⌈n/2⌉ 轮报了才算（多数票） | 摇摆不定的判断不该进报告 |
+
+不提供 2 轮：两轮分歧时是 1:1，没有多数，只能退化成"全进"（等价并集）或"全丢"（等价交集），两种都比 3 轮差。
+
+2026-11-29 实测（30 用例、三轮并行、同一份提示词）：
+
+| 口径 | 召回率 | 缺陷准确率 | 建议条数 | 结论准确率 | 耗时 |
+| --- | --- | --- | --- | --- | --- |
+| 单轮（默认） | 0.960（24/25） | **0.611（22/36）** | 11 | 0.900 | 7.8 s |
+| 3 轮多数票 | **1.000（25/25）** | 0.590（23/39） | **8** | 0.900 | 7.8 s |
+| 3 轮并集 | **1.000（25/25）** | 0.489（23/47） | 19 | 0.900 | — |
+| 规则基线 | 0.840（21/25） | 0.947（18/19） | 3 | 0.833 | 15 ms |
+
+四条结论：
+
+1. **多轮只提召回，不提缺陷准确率。** 39 条缺陷里 36 条三轮全部复现，投票对它们零作用；只有 3 条（8%）被投票改变，其中 1 条真、2 条假，净效果是准确率 −0.02。
+2. **投票删不掉系统性偏差。** `26_clean_param_query` 三轮给出几乎逐字相同的判断（"连接未使用上下文管理"），因为它源自提示词的固定倾向——采样次数再多也照报。投票能筛掉的只有"这轮想到、下轮忘了"的随机项。
+3. **P3 是唯一稳定受益的通道。** 建议从 11 条降到 8 条，报告更干净；这也是多数票对报告体感的实际贡献。
+4. **延迟不变，成本 ×3。** 三轮并行，墙钟 7.8 s 与单轮相同，token 消耗三倍。并集口径明显更差（缺陷 47 条、准确率 0.489），所以并集只给 P0/P1 用。
+
+因此默认仍是单轮；多轮的定位是**降低同一份 diff 两次审查结果不一致的概率**，不是提高判断准确率。要提准确率得动提示词边界与标注口径，见「限制」。
+
 ## 限制
 
-- M1 只做单轮审查，不做跨文件数据流分析。
+- M1 以单轮审查为主，`--rounds 3` 提供可选的投票合并；不做跨文件数据流分析。
 - `verdict` 始终是确定性代码计算；用户评论（`summary`）由模型生成，模型失败时降级为代码摘要，不影响结论。评语里若出现与结论相反的表态（`block` 时说"可以合并"、`pass` 时说"必须阻断"），会被词表护栏丢弃并降级，`summary_source` 标记为 `fallback_rejected`。
 - 专家对静态候选的「否定」不会移除该条命中：候选在 `static_scan` 阶段已写入 `issues`。
 - 报告分两条通道：`issues`（P0~P2 缺陷）与 `suggestions`（P3 建议）。P3 不影响 `verdict`，也不进缺陷准确率。模型如果把建议标成 P2，会污染缺陷通道——当前 11 条缺陷误报里多数属于定级偏松，不是定位错误。

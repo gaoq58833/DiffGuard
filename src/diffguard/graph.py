@@ -21,6 +21,7 @@ from .nodes.aggregate import make_aggregate
 from .nodes.experts import make_expert_node
 from .nodes.pipeline import make_static_scan, parse_diff_node, route_experts, supervisor_node
 from .schemas import ReviewReport, Verdict
+from .rounds import merge_reports
 from .state import PRReviewState
 
 EXPERT_AGENTS = ("security", "style", "perf")
@@ -93,7 +94,23 @@ async def review(
     pr_title: str = "",
     settings: Settings | None = None,
     use_llm: bool = True,
+    rounds: int = 1,
 ) -> ReviewReport:
+    """入口。rounds>1 时并行跑多轮并按位置投票合并。
+
+    多轮的定位是**稳定性**，不是提准确率：实测三分之二的条目每轮都会复现，
+    投票只能改变边界判断，因此默认仍是单轮，多轮作为可选项。
+    规则链路本身确定，忽略 rounds。
+    """
     settings = settings or load_settings()
     graph = build_graph(settings, use_llm=use_llm)
-    return await run_graph(graph, diff_text, pr_title, settings)
+    if rounds <= 1 or not use_llm:
+        return await run_graph(graph, diff_text, pr_title, settings)
+    reports = await asyncio.gather(
+        *[run_graph(graph, diff_text, pr_title, settings) for _ in range(rounds)]
+    )
+    return merge_reports(
+        list(reports),
+        strategy="majority",
+        p1_block_threshold=settings.verdict.p1_block_threshold,
+    )
