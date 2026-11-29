@@ -34,6 +34,20 @@ export function decodeDiffBuffer(buffer) {
   return new TextDecoder("utf-8").decode(bytes);
 }
 
+/**
+ * 粗判一段文本是不是 unified diff。
+ *
+ * 只看内容，不看后缀：后缀是用户的说法，把源码文件改名成 changes.patch
+ * 一样能骗过去，而真正要拦的是「解析出 0 个文件 → 0 缺陷 → 通过」这种错法。
+ * 所以这里只做选中文件时的即时提示，正确性仍以服务端解析为准（/review 会回 422）。
+ */
+export function looksLikeDiff(text) {
+  if (typeof text !== "string" || !text.trim()) return false;
+  if (/^diff --git /m.test(text)) return true;
+  if (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m.test(text)) return true;
+  return /^--- /m.test(text) && /^\+\+\+ /m.test(text);
+}
+
 /** 读文件并解码；超过 2 MB 直接拒绝，避免把整仓 diff 灌进上下文。 */
 export async function readDiffFile(file, limit = 2_000_000) {
   if (!file) return { text: "", error: "" };

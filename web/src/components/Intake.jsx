@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { readDiffFile } from "../lib/decode.js";
+import { looksLikeDiff, readDiffFile } from "../lib/decode.js";
 import { SAMPLE_DIFF, SAMPLE_TITLE } from "../lib/sample.js";
 
 export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disabled, llmNote }) {
   const [over, setOver] = useState(false);
   const [localError, setLocalError] = useState("");
+  const [loadedName, setLoadedName] = useState("");
   const fileRef = useRef(null);
 
   async function readFile(file) {
@@ -15,7 +16,15 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
         setLocalError(error);
         return;
       }
+      // 当场说清选错了：正确性由服务端解析兜底，这里只是省掉一次往返
+      if (!looksLikeDiff(text)) {
+        setLocalError(
+          `「${file.name}」里找不到 diff --git / --- +++ / @@ 这些行，看着是源码文件本身。换成 git diff 的输出再试。`
+        );
+        return;
+      }
       onDiff(text);
+      setLoadedName(file.name);
       setLocalError("");
     } catch {
       setLocalError("读取文件失败，试试直接粘贴内容。");
@@ -69,7 +78,10 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
             <textarea
               id="diff-input"
               value={diff}
-              onChange={(e) => onDiff(e.target.value)}
+              onChange={(e) => {
+                onDiff(e.target.value);
+                setLoadedName("");
+              }}
               placeholder={"粘贴 git diff 输出，或把 .patch 文件拖进来\n\ndiff --git a/app/db.py b/app/db.py\n--- a/app/db.py\n+++ b/app/db.py\n@@ -1,3 +1,9 @@"}
               spellCheck={false}
               disabled={disabled}
@@ -78,7 +90,7 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
           </div>
           <p className="hint" id="diff-hint">
             {diff.trim()
-              ? `已载入 ${diff.split("\n").length} 行，约 ${(diff.length / 1024).toFixed(1)} KB。`
+              ? `${loadedName ? `${loadedName} · ` : ""}已载入 ${diff.split("\n").length} 行，约 ${(diff.length / 1024).toFixed(1)} KB。`
               : "要的是 git diff 的输出（含 @@ 行），不是源码文件；只挑要审的那一段，越短越快。"}
             {localError ? <span style={{ color: "var(--pencil)" }}> {localError}</span> : null}
           </p>
@@ -108,6 +120,7 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
           onClick={() => {
             onDiff(SAMPLE_DIFF);
             onTitle(SAMPLE_TITLE);
+            setLoadedName("");
             setLocalError("");
           }}
           disabled={disabled}
