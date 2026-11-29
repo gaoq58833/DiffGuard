@@ -1,6 +1,12 @@
 import { useRef, useState } from "react";
-import { looksLikeDiff, readDiffFile } from "../lib/decode.js";
+import { MAX_DIFF_BYTES, looksLikeDiff, readDiffFile } from "../lib/decode.js";
 import { SAMPLE_DIFF, SAMPLE_TITLE } from "../lib/sample.js";
+
+const ARCHIVE_RE = /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|jar)$/i;
+
+function utf8Bytes(text) {
+  return new TextEncoder().encode(text).length;
+}
 
 export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disabled, llmNote }) {
   const [over, setOver] = useState(false);
@@ -10,6 +16,12 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
 
   async function readFile(file) {
     if (!file) return;
+    if (ARCHIVE_RE.test(file.name)) {
+      setLocalError(
+        `「${file.name}」是压缩包。这里只读文本，不解压——先在仓库里 git diff > changes.patch，再把那个文件拖进来。`
+      );
+      return;
+    }
     try {
       const { text, error } = await readDiffFile(file);
       if (error) {
@@ -31,10 +43,44 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
     }
   }
 
+  function drop(event) {
+    event.preventDefault();
+    setOver(false);
+    const items = Array.from(event.dataTransfer.items ?? []);
+    const files = Array.from(event.dataTransfer.files ?? []);
+
+    // 文件夹不是 diff 的来源：diff 永远是一个文件（git diff > changes.patch）
+    const isDir = items.some((item) => {
+      const entry = item.webkitGetAsEntry?.();
+      return entry ? entry.isDirectory : false;
+    });
+    if (isDir) {
+      setLocalError(
+        "拖进来的是文件夹。这里只收单个 diff 文件：在仓库里 git diff > changes.patch，再拖那个文件进来。"
+      );
+      return;
+    }
+    if (files.length > 1) {
+      setLocalError(
+        `一次只收一个文件（拖进来 ${files.length} 个）。要审多处改动，就先把它们合成一份 diff。`
+      );
+      return;
+    }
+    readFile(files[0]);
+  }
+
   function submit(event) {
     event.preventDefault();
     if (!diff.trim()) {
       setLocalError("先粘一段 diff，或载入示例。");
+      return;
+    }
+    // 粘贴绕过了选文件那一道，这里补上；服务端还会再判一次
+    const size = utf8Bytes(diff);
+    if (size > MAX_DIFF_BYTES) {
+      setLocalError(
+        `内容有 ${size.toLocaleString("en-US")} 字节（约 ${(size / 1_000_000).toFixed(1)} MB），超过 1 MB 上限。只挑要审的文件：git diff -- app/db.py。`
+      );
       return;
     }
     setLocalError("");
@@ -69,11 +115,7 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
               setOver(true);
             }}
             onDragLeave={() => setOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setOver(false);
-              readFile(e.dataTransfer.files?.[0]);
-            }}
+            onDrop={drop}
           >
             <textarea
               id="diff-input"

@@ -48,11 +48,17 @@ export function looksLikeDiff(text) {
   return /^--- /m.test(text) && /^\+\+\+ /m.test(text);
 }
 
-/** 读文件并解码；超过 2 MB 直接拒绝，避免把整仓 diff 灌进上下文。 */
-export async function readDiffFile(file, limit = 2_000_000) {
+/** 与服务端 MAX_DIFF_BYTES 同一个数：前端先拦，服务端才是裁决。 */
+export const MAX_DIFF_BYTES = 1_000_000;
+
+/** 读文件并解码；超过上限直接拒绝，避免把整仓 diff 灌进上下文。 */
+export async function readDiffFile(file, limit = MAX_DIFF_BYTES) {
   if (!file) return { text: "", error: "" };
   if (file.size > limit) {
-    return { text: "", error: "文件超过 2 MB，先切出需要审查的那一段。" };
+    return {
+      text: "",
+      error: `「${file.name}」有 ${file.size.toLocaleString("en-US")} 字节（约 ${(file.size / 1_000_000).toFixed(1)} MB），超过 1 MB 上限。只挑要审的文件：git diff -- app/db.py > changes.patch。`,
+    };
   }
   const buffer = await file.arrayBuffer();
   const text = decodeDiffBuffer(buffer);

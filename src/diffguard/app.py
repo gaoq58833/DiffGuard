@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import mimetypes
 import time
@@ -30,6 +31,12 @@ from .schemas import ReviewReport
 from .tools.diff import parse_diff
 
 WEB_DIR = Path(__file__).parent / "web"
+
+# 一份 diff 的上限。前端选文件时也在同一个数上拦，但前端只是礼貌：
+# 绕过它（curl、直接粘贴、拖拽）就没人管了，所以这里必须有自己的一道。
+MAX_DIFF_BYTES = 1_000_000
+# 请求体上限比 diff 上限放宽一点，留给 JSON 包装、标题与转义后的膨胀。
+MAX_BODY_BYTES = 1_400_000
 
 # 自托管的 woff2 在部分 Windows 上不在 mimetypes 表里，会被当成
 # application/octet-stream 发出去；显式登记，避免浏览器拒绝加载字体。
@@ -86,7 +93,58 @@ async def lifespan(app: FastAPI):
         await archive.stop()
 
 
+def _too_large_detail(size: int) -> str:
+    # 字节数写全：只写「约 1.0 MB」会被质疑「1.0 没超 1 啊」，边界上要能自证。
+    return (
+        f"这份 diff 有 {size:,} 字节（约 {size / 1_000_000:.1f} MB），"
+        "超过 1 MB 上限（1,000,000 字节）。"
+        "只挑要审的文件再发：git diff -- app/db.py > changes.patch，或分几次审查。"
+        "整仓 diff 塞进来，模型也只能看前几个文件，结论不可信。"
+    )
+
+
+class BodyLimitMiddleware:
+    """请求体超过上限就回 413，不把 body 读进内存。
+
+    只认 Content-Length（客户端自报，可能是假的），所以它只是第一道粗筛；
+    精确判定在 /review 里对 utf-8 字节数做。两者故意都留着：
+    没有粗筛，50 MB 的 JSON 会先被解码成字符串吃掉几百 MB 内存。
+    """
+
+    def __init__(self, app, limit: int) -> None:
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        raw = dict(scope["headers"]).get(b"content-length", b"")
+        if raw.isdigit() and int(raw) > self.limit:
+            body = json.dumps(
+                {"detail": _too_large_detail(int(raw))}, ensure_ascii=False
+            ).encode("utf-8")
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 413,
+                    "headers": [
+                        (b"content-type", b"application/json; charset=utf-8"),
+                        (b"content-length", str(len(body)).encode()),
+                        (b"connection", b"close"),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="DiffGuard", version="0.1.0", lifespan=lifespan)
+
+# 先加、后被 CORS 包在外层：413 也要带跨域头，否则开发模式（5173 调 8000）
+# 里浏览器只会报网络错误，用户看不到「太大了」这句人话。
+app.add_middleware(BodyLimitMiddleware, limit=MAX_BODY_BYTES)
 
 # 开发模式下界面跑在 Vite（5173），接口在 8000，需要放行这两个源；
 # 生产由同一个进程托管静态文件，不走跨域。
@@ -154,6 +212,11 @@ async def create_review(
     graph = request.app.state.graph_llm if use_llm else request.app.state.graph_rules
     rounds = payload.rounds if use_llm else 1  # 规则链路确定，多跑没有意义
     started = time.perf_counter()
+
+    # 大小判定放在解析之前：解析一份超长文本本身就要几秒 CPU，先拒再算。
+    size = len(payload.diff.encode("utf-8"))
+    if size > MAX_DIFF_BYTES:
+        raise HTTPException(status_code=413, detail=_too_large_detail(size))
 
     # 非 diff 输入不能放行：解析出 0 个文件时下游只会得到「0 缺陷 = 通过」，
     # 把「源码文件贴进来」误判成「代码没问题」。这是最坏的一种错法，必须拦。

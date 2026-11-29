@@ -68,3 +68,45 @@ def test_review_endpoint_rejects_binary_only_diff():
     assert response.status_code == 422
     assert "二进制" in response.json()["detail"]
 
+
+
+def test_review_endpoint_rejects_oversized_diff():
+    """超过 1 MB 先拒再算：解析超长文本本身就要几秒 CPU，值不得先算一遍。"""
+    padding = "a" * 1_100_000
+    big = (
+        "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
+        "@@ -1 +1 @@\n" + padding + "\n"
+    )
+    with TestClient(app) as client:
+        response = client.post("/review", json={"diff": big, "use_llm": False})
+
+    assert response.status_code == 413
+    detail = response.json()["detail"]
+    assert "1 MB 上限" in detail
+    assert "git diff --" in detail
+
+
+def test_review_endpoint_rejects_body_over_hard_limit():
+    """请求体超过上限时在 ASGI 层就断开，不把它解码成字符串。"""
+    padding = "a" * 2_000_000
+    big = (
+        "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
+        "@@ -1 +1 @@\n" + padding + "\n"
+    )
+    with TestClient(app) as client:
+        response = client.post("/review", json={"diff": big, "use_llm": False})
+
+    assert response.status_code == 413
+
+
+def test_review_endpoint_accepts_diff_just_under_limit():
+    """上限是 1 MB，不是 100 KB：略小一点的合法 diff 必须照收。"""
+    padding = "a" * 600_000
+    diff = (
+        "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
+        "@@ -1 +1 @@\n+" + padding + "\n"
+    )
+    with TestClient(app) as client:
+        response = client.post("/review", json={"diff": diff, "use_llm": False})
+
+    assert response.status_code == 200

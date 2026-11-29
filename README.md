@@ -106,6 +106,8 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 `diff` 必须是 unified diff。解析不到任何 hunk 时接口返回 `422` 并说明原因——不这么做的话，把源码文件贴进来会得到「0 缺陷 = 通过」的假结论。只有二进制或纯重命名的 diff 同样返回 `422`。
 
+一份 diff 上限 1 MB（1,000,000 字节），超过返回 `413`。请求体超过 1.4 MB 时在 ASGI 层就被拒，不会先解码成字符串。上限存在的理由不是省钱，而是超长输入下模型只能看到前几个文件（`budget.per_agent_context_tokens` 用尽后整文件丢弃），结论会失真。挑文件的做法：`git diff -- app/db.py > changes.patch`。
+
 `POST /review` 成功落库时会在响应头带回 `X-Review-Id`（32 位 hex）；没带就是这次没入库，报告本身仍然有效：
 
 ```bash
@@ -127,6 +129,8 @@ uv run uvicorn diffguard.app:app --port 8000
 ```
 
 界面走的是同一套 `POST /review`，没有第二套逻辑。首屏是录入页（粘贴 diff 或拖入 `.patch`、选模式与轮次），提交后进结果底稿：A 审查结论、B 缺陷明细、C 代码与勾稽、D 可选建议、E 运行记录。
+
+输入只有一种形态：**一个文本 diff**。不支持文件夹、压缩包、多选文件——`git diff > changes.patch` 产出的那一个文件就是全部输入。选文件时会当场按内容判断（认 `diff --git`、`@@ ... @@` 或成对的 `--- / +++`），不像 diff 就不填进输入框并说明原因；后缀不参与判断，因为把源码改名成 `.patch` 也骗不过内容。
 
 三件值得注意的事：
 
