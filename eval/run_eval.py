@@ -75,7 +75,7 @@ def _issue_matched(issue, expected: list[dict]) -> bool:
     )
 
 
-def score(case: dict, report, latency_ms: int) -> dict:
+def score(case: dict, report, latency_ms: int, round_ms: int | None = None) -> dict:
     findings = report.issues  # P0~P2
     suggestions = report.suggestions  # P3
     everything = [*findings, *suggestions]
@@ -137,30 +137,42 @@ def score(case: dict, report, latency_ms: int) -> dict:
         "expert_errors": errors,
         "summary_source": report.summary_source,
         "latency_ms": latency_ms,
+        # 三轮口径下是单轮实际耗时（并发下测得，略高于独立运行），
+        # 单轮口径下与 latency_ms 相同
+        "round_latency_ms": latency_ms if round_ms is None else round_ms,
     }
 
 
 async def run_rounds(
     case: dict, use_llm: bool, settings, rounds: int
-) -> tuple[list, int, str | None]:
-    """并行跑 rounds 轮，返回 (报告列表, 墙钟耗时, 错误信息)。
+) -> tuple[list, int, list[int], str | None]:
+    """并行跑 rounds 轮，返回 (报告列表, 墙钟耗时, 每轮各自耗时, 错误信息)。
 
-    轮次并行是为了让延迟只加一次；串行三轮会把 7 s 变成 20 s。
+    轮次并行是为了让延迟只加一次；串行三轮会把 7 s 叠加成 20 s。
     并发压力由 asyncio 天然限制在每个用例的轮数内，不会 30 个用例一起打。
+
+    单独回传「每轮各自耗时」是因为墙钟耗时不能当作单轮延迟用：
+    三种口径（第 1 轮 / 并集 / 多数票）共享同一次三轮运行，
+    若都填墙钟，单轮与三轮的耗时会显示成同一个数，掩盖并发带来的劣化。
     """
     started = time.perf_counter()
-    tasks = [
-        review(case["diff"], case["title"], settings, use_llm=use_llm)
-        for _ in range(rounds)
-    ]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+    round_ms: list[int] = []
+
+    async def _timed() -> object:
+        t0 = time.perf_counter()
+        try:
+            return await review(case["diff"], case["title"], settings, use_llm=use_llm)
+        finally:
+            round_ms.append(int((time.perf_counter() - t0) * 1000))
+
+    results = await asyncio.gather(*[_timed() for _ in range(rounds)], return_exceptions=True)
     latency = int((time.perf_counter() - started) * 1000)
     reports = []
     for item in results:
         if isinstance(item, Exception):  # 单个用例失败不中断整轮评测
-            return [], latency, f"{type(item).__name__}: {item}"
+            return [], latency, round_ms, f"{type(item).__name__}: {item}"
         reports.append(item)
-    return reports, latency, None
+    return reports, latency, round_ms, None
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -195,6 +207,10 @@ def summarize(rows: list[dict]) -> dict:
         "hallucination_rate": round(dropped / (llm_total + dropped), 3) if (llm_total + dropped) else 0.0,
         "expert_error_rate": round(errors / (n * 3), 3),
         "avg_latency_ms": int(sum(r["latency_ms"] for r in ok) / n),
+        # 单轮实际耗时：三轮口径下取各轮平均，用于和墙钟对比并发劣化
+        "avg_round_latency_ms": int(
+            sum(r.get("round_latency_ms", r["latency_ms"]) for r in ok) / n
+        ),
         "expected_total": expected_total,
         "hits": hits,
         "reported": reported,
@@ -270,7 +286,11 @@ async def main() -> None:
 
     for case in cases:
         if not args.rules_only:
-            reports, latency, error = await run_rounds(case, True, settings, args.rounds)
+            reports, latency, round_ms, error = await run_rounds(
+                case, True, settings, args.rounds
+            )
+            # 单轮参考耗时：三轮取各轮平均，单轮即墙钟本身
+            per_round = int(sum(round_ms) / len(round_ms)) if round_ms else latency
             if error:
                 for label in llm_labels:
                     rows[label].append(
@@ -279,7 +299,7 @@ async def main() -> None:
             elif args.rounds == 1:
                 rows["LLM 链路"].append(score(case, reports[0], latency))
             else:
-                rows["LLM 第1轮"].append(score(case, reports[0], latency))
+                rows["LLM 第1轮"].append(score(case, reports[0], latency, per_round))
                 rows["3轮并集"].append(
                     score(
                         case,
@@ -287,6 +307,7 @@ async def main() -> None:
                             reports, strategy="union", p1_block_threshold=threshold
                         ),
                         latency,
+                        per_round,
                     )
                 )
                 rows["3轮多数票"].append(
@@ -296,10 +317,11 @@ async def main() -> None:
                             reports, strategy="majority", p1_block_threshold=threshold
                         ),
                         latency,
+                        per_round,
                     )
                 )
         if not args.llm_only:
-            reports, latency, error = await run_rounds(case, False, settings, 1)
+            reports, latency, round_ms, error = await run_rounds(case, False, settings, 1)
             if error:
                 rows["规则基线"].append(
                     {"id": case["id"], "error": error, "latency_ms": latency}
@@ -320,14 +342,20 @@ async def main() -> None:
 
     if args.rounds > 1:
         print("\n=== 轮次对比 ===")
-        print(f"{'口径':<12}{'召回率':<10}{'结论准确':<10}{'缺陷准确':<10}{'幻觉率':<10}{'建议占比':<10}{'耗时':>8}")
+        print(
+            f"{'口径':<12}{'召回率':<10}{'结论准确':<10}{'缺陷准确':<10}"
+            f"{'幻觉率':<10}{'建议占比':<10}{'单轮':>8}{'墙钟':>8}"
+        )
         for label in order:
             s = payload["runs"][label]["summary"]
             print(
                 f"{label:<12}{str(s['recall']):<10}{str(s['verdict_accuracy']):<10}"
                 f"{str(s['defect_precision']):<10}{str(s['hallucination_rate']):<10}"
-                f"{str(s['suggestion_ratio']):<10}{s['avg_latency_ms'] / 1000:>7.1f}s"
+                f"{str(s['suggestion_ratio']):<10}"
+                f"{s['avg_round_latency_ms'] / 1000:>7.1f}s"
+                f"{s['avg_latency_ms'] / 1000:>7.1f}s"
             )
+        print("单轮=一轮自身耗时（并发下测得）；墙钟=该口径实际等待时间")
 
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"eval_{datetime.now():%Y%m%d_%H%M%S}.json"
