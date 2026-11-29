@@ -18,6 +18,7 @@ DiffGuard 把这三件事拆开：规则做零成本初筛，三个专家 Agent 
 - **确定性结论**：P0 一条即阻断，P1 累计达到 `verdict.p1_block_threshold` 阻断（低于阈值降为评论），P2 评论，仅 P3 放行，同一份 diff 结果可复现。
 - **送审脱敏**：密钥类命中在发给模型前替换为 `<REDACTED>`。
 - **无 key 降级**：未配置密钥时只跑规则，流程不中断。
+- **输入有门槛**：只认真的 unified diff（解析不到 hunk 回 `422`）、一份上限 1 MB（回 `413`）。宁可拒收，也不给一个「0 缺陷 = 通过」的假结论。
 - **HTTP 服务**：与 CLI 共用同一内核，FastAPI 暴露 `/review`，图在启动时编译一次。
 - **审查记录入库**：每次审查写进业务库（MySQL / SQLite，SQLAlchemy 异步 ORM），可按时间倒序列出、按 id 取回；库连不上只降级，不影响审查返回。
 - **可选多轮投票**：`--rounds 3` 并行三轮，P0/P1 取并集、P2/P3 取多数票，用于压低"同一份 diff 两次结果不一致"，默认单轮（收益实测见「多轮审查」）。
@@ -46,7 +47,7 @@ uv run diffguard review --diff tests/fixtures/sample.patch --title "feat: 按 ui
 进程退出码为 `2`。跑单测：
 
 ```powershell
-uv run pytest        # 68 passed
+uv run pytest        # 95 passed
 ```
 
 也可以起 HTTP 服务：
@@ -201,6 +202,7 @@ open http://127.0.0.1:8000/
 - 默认口令只是「能跑起来」，对外暴露前改掉；`db` 的 `3306` 端口映射只为宿主机排查，真部署把这行删掉，MySQL 只在内部网络可见。
 - `auto_create` 适合单副本。要扩多副本或需要回滚时，关掉它改用 Alembic 迁移。
 - 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。
+- 这套 compose 在开发机（没有 Docker）上**未实测跑通**。MySQL 相关逻辑做过方言编译校验、DDL 与 INSERT 编译检查，存档读写用真实 SQLite 跑过往返；首次 `docker compose up -d --build` 仍需自己确认一遍，重点看 `/health` 里 `archive.enabled` 是否为 `true`。
 
 ## MCP 工具服务
 
@@ -468,6 +470,9 @@ docker-compose.yml  app + MySQL 8.4，含健康检查与启动顺序
 | 本地退出码是 2 但 CI 没红 | 命令链吞了退出码 | 去掉 `\|\| true` 一类的兜底 |
 | 改了 `config/models.yaml` 不生效 | 同名环境变量优先级更高 | 用 `DIFFGUARD__...` 统一覆盖，或先清空变量 |
 | 专家 `status=error`，note 为「空响应」 | 思考型模型把预算耗在思考上，最终没发起 tool call | 给该模型设 `enable_thinking: false`（`qwen3.7-plus` 必设） |
+| 回 `422`「内容不像 unified diff」 | 贴的是源码文件，不是 git diff 的输出 | `git diff > changes.patch`，或界面上点「载入示例 diff」看正确格式 |
+| 回 `413`「超过 1 MB 上限」 | 送的是整仓 diff | 按目录或文件切：`git diff -- app/ > changes.patch`，分几次审 |
+| 选文件后提示「看着是源码文件本身」 | 选中了 `.py` / `.js` 原件（改名成 `.patch` 也一样） | 同上，要的是 diff 输出而不是源码 |
 
 ## 评测
 
