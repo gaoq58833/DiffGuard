@@ -10,3 +10,11 @@ dist/
 build/
 .uploads/
 eval/results/eval_*.json
+
+# 前端依赖与截图
+node_modules/
+.impeccable/review/
+
+# 设计方向契约要入库（上面的 build/ 规则会误伤它）
+!.impeccable/build/
+!.impeccable/build/**

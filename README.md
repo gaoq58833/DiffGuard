@@ -101,6 +101,33 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待；单次审查超过 `budget.task_timeout_seconds` 返回 `504`。
 
+## 网页界面
+
+`src/diffguard/web/` 是构建好的前端产物，同一个进程直接托管，不需要单独起前端服务。
+
+```bash
+uv run uvicorn diffguard.app:app --port 8000
+# 打开 http://127.0.0.1:8000/
+```
+
+界面走的是同一套 `POST /review`，没有第二套逻辑。首屏是录入页（粘贴 diff 或拖入 `.patch`、选模式与轮次），提交后进结果底稿：A 审查结论、B 缺陷明细、C 代码与勾稽、D 可选建议、E 运行记录。
+
+三件值得注意的事：
+
+- **勾稽列**：每条缺陷前是一个可点的方框，勾上表示"我看过这一条了"，状态按报告时间戳存在浏览器本地，区块标题旁实时显示「已核对 n/m」。
+- **对回原文**：每条缺陷带 `B-01` 式引用编号与真实行号，点「查看原文」跳到 C 节对应代码行并描一圈铅笔框。
+- **结果不落库**：审完只存在浏览器里，刷新还在，换设备就没有。`/review` 本身不写库，这与 CLI 行为一致。
+
+改前端要装 Node：
+
+```bash
+cd web && npm install
+npm run dev      # http://localhost:5173/，把 /review、/health 代理到 8000
+npm run build    # 产物写到 src/diffguard/web/，被 app.py 直接托管
+```
+
+界面设计规则写在 [DESIGN.md](DESIGN.md)（配色、字体分工、断点与禁止项），产品定位写在 [PRODUCT.md](PRODUCT.md)。
+
 ## MCP 工具服务
 
 工具层可以独立作为 MCP Server 启动，供 Claude Desktop、其他 Agent 或脚本复用。内部图仍然直接调用同一批函数，两条路径的结果完全一致。

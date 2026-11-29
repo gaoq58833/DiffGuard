@@ -1,0 +1,122 @@
+{
+  "verdict": "block",
+  "issues": [
+    {
+      "rule_id": "SEC_SQL_INJECTION",
+      "category": "security",
+      "severity": "P0",
+      "file": "app/db.py",
+      "start_line": 4,
+      "end_line": null,
+      "message": "SQL 语句以字符串拼接/格式化方式构造后执行，存在注入风险。",
+      "suggestion": "改用参数化查询：把变量作为占位符参数传入，不要拼进 SQL 文本。",
+      "confidence": 0.8,
+      "source": "rule",
+      "evidence": "sql = \"SELECT * FROM users WHERE id = \" + uid"
+    },
+    {
+      "rule_id": "SEC_HARDCODED_SECRET",
+      "category": "security",
+      "severity": "P1",
+      "file": "app/db.py",
+      "start_line": 7,
+      "end_line": null,
+      "message": "检测到硬编码的密钥/口令字面量，会随代码库泄露。",
+      "suggestion": "改为从环境变量或密钥管理服务读取，并立即轮换已泄露的凭据。",
+      "confidence": 0.85,
+      "source": "rule",
+      "evidence": "API_KEY = \"<REDACTED>\""
+    },
+    {
+      "rule_id": "SEC_EVAL_EXEC",
+      "category": "security",
+      "severity": "P1",
+      "file": "app/db.py",
+      "start_line": 9,
+      "end_line": null,
+      "message": "动态执行或 shell 调用，入参可被操纵时等价于远程命令执行。",
+      "suggestion": "改用白名单映射或参数化调用；确需 shell 时使用 shlex.quote 并禁用 shell=True。",
+      "confidence": 0.85,
+      "source": "rule",
+      "evidence": "return eval(cmd)"
+    },
+    {
+      "rule_id": "STY_LLM_FINDING",
+      "category": "style",
+      "severity": "P2",
+      "file": "app/db.py",
+      "start_line": 5,
+      "end_line": null,
+      "message": "数据库连接 conn 创建后从未关闭，且 execute 返回的游标也未关闭，存在资源泄漏；同时异常处理缺失，connect/execute 抛错时连接同样泄漏。",
+      "suggestion": "使用上下文管理并显式关闭连接与游标，例如：\nwith sqlite3.connect(\"app.db\") as conn:\n    cur = conn.execute(sql)\n    rows = cur.fetchall()\nreturn rows",
+      "confidence": 0.6,
+      "source": "llm",
+      "evidence": "return conn.execute(sql)"
+    }
+  ],
+  "suggestions": [],
+  "stats": {
+    "raw_issues": 6,
+    "deduped_issues": 2,
+    "suppressed_llm": 2,
+    "final_issues": 4,
+    "suggestions": 0,
+    "p0": 1,
+    "p1": 2,
+    "p2": 1,
+    "steps": 7
+  },
+  "trace": [
+    {
+      "node": "parse_diff",
+      "kind": "parse",
+      "detail": "2 files, skipped=[]",
+      "tool": "parse_diff",
+      "elapsed_ms": 0
+    },
+    {
+      "node": "static_scan",
+      "kind": "tool",
+      "detail": "candidates=3 rules=['SEC_EVAL_EXEC', 'SEC_HARDCODED_SECRET', 'SEC_SQL_INJECTION']",
+      "tool": "static_scan",
+      "elapsed_ms": 0
+    },
+    {
+      "node": "supervisor",
+      "kind": "route",
+      "detail": "candidates=['security'] -> all agents",
+      "tool": null,
+      "elapsed_ms": 0
+    },
+    {
+      "node": "perf",
+      "kind": "llm",
+      "detail": "issues=0 dropped_ungrounded=0 unanchored=0 drift=0 redacted=1 model=qwen3.7-plus",
+      "tool": "llm:perf",
+      "elapsed_ms": 3450
+    },
+    {
+      "node": "security",
+      "kind": "llm",
+      "detail": "issues=2 dropped_ungrounded=1 unanchored=1 drift=0 redacted=1 model=qwen3.7-max",
+      "tool": "llm:security",
+      "elapsed_ms": 7046
+    },
+    {
+      "node": "style",
+      "kind": "llm",
+      "detail": "issues=1 dropped_ungrounded=1 unanchored=1 drift=0 redacted=1 model=qwen3.8-flash",
+      "tool": "llm:style",
+      "elapsed_ms": 3344
+    },
+    {
+      "node": "aggregate",
+      "kind": "aggregate",
+      "detail": "verdict=block findings=4 suggestions=0 stats={'raw_issues': 6, 'deduped_issues': 2, 'suppressed_llm': 2, 'final_issues': 4, 'suggestions': 0, 'p0': 1, 'p1': 2, 'p2': 1, 'steps': 7} summary_source=llm",
+      "tool": null,
+      "elapsed_ms": 2724
+    }
+  ],
+  "summary": "本次改动在 app/db.py 中集中暴露了多项高危安全缺陷，主要风险在于数据库操作缺乏基本防护且存在凭据泄露隐患。最需优先修复的是第4行的SQL注入漏洞，必须立即将字符串拼接改为参数化查询以阻断攻击面。紧随其后应处理第7行的硬编码密钥和第9行的动态执行风险，避免敏感信息泄露及潜在的远程命令执行。此外，第5行的数据库连接与游标资源泄漏问题也需通过上下文管理器进行规范化整改。",
+  "summary_source": "llm"
+}
