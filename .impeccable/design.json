@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-29T15:45:00+08:00",
+  "generatedAt": "2026-11-29T16:22:00+08:00",
   "title": "Design System: DiffGuard 审查工作底稿",
   "extensions": {
     "colorMeta": {
@@ -8,55 +8,102 @@
         "role": "neutral",
         "displayName": "Sheet",
         "canonical": "#e7e9dd",
-        "tonalRamp": ["#dfe2d4", "#e7e9dd", "#eef0e5", "#f7f8f1", "#fbfcf6"]
+        "tonalRamp": [
+          "#dfe2d4",
+          "#e7e9dd",
+          "#eef0e5",
+          "#f7f8f1",
+          "#fbfcf6"
+        ]
       },
       "leaf": {
         "role": "neutral",
         "displayName": "Leaf",
         "canonical": "#f7f8f1",
-        "tonalRamp": ["#e7e9dd", "#f0f2e8", "#f7f8f1", "#fbfcf6"]
+        "tonalRamp": [
+          "#e7e9dd",
+          "#f0f2e8",
+          "#f7f8f1",
+          "#fbfcf6"
+        ]
       },
       "ink": {
         "role": "neutral",
         "displayName": "Ink",
         "canonical": "#1d2a22",
-        "tonalRamp": ["#1d2a22", "#3a463c", "#5f6a5b", "#8b9479", "#bcc2ac"]
+        "tonalRamp": [
+          "#1d2a22",
+          "#3a463c",
+          "#5f6a5b",
+          "#8b9479",
+          "#bcc2ac"
+        ]
       },
       "accent-ink-green": {
         "role": "primary",
         "displayName": "Ink Green",
         "canonical": "#1c5c4a",
-        "tonalRamp": ["#123c30", "#1c5c4a", "#2f7a63", "#6ea695", "#cfe0d8"]
+        "tonalRamp": [
+          "#123c30",
+          "#1c5c4a",
+          "#2f7a63",
+          "#6ea695",
+          "#cfe0d8"
+        ]
       },
       "pencil-red": {
         "role": "primary",
         "displayName": "Pencil Red",
         "canonical": "#a8342a",
-        "tonalRamp": ["#7c2620", "#a8342a", "#c85b4f", "#e2a49c", "#f6e3e0"]
+        "tonalRamp": [
+          "#7c2620",
+          "#a8342a",
+          "#c85b4f",
+          "#e2a49c",
+          "#f6e3e0"
+        ]
       },
       "severity-p1": {
         "role": "secondary",
         "displayName": "Burnt Umber",
         "canonical": "#8f5216",
-        "tonalRamp": ["#6b3d10", "#8f5216", "#b8763a", "#ddb391"]
+        "tonalRamp": [
+          "#6b3d10",
+          "#8f5216",
+          "#b8763a",
+          "#ddb391"
+        ]
       },
       "severity-p2": {
         "role": "secondary",
         "displayName": "Field Olive",
         "canonical": "#5f5c1f",
-        "tonalRamp": ["#47451a", "#5f5c1f", "#8a8636", "#c3bf92"]
+        "tonalRamp": [
+          "#47451a",
+          "#5f5c1f",
+          "#8a8636",
+          "#c3bf92"
+        ]
       },
       "rule": {
         "role": "neutral",
         "displayName": "Rule",
         "canonical": "#bcc2ac",
-        "tonalRamp": ["#aab19a", "#bcc2ac", "#d2d7c6"]
+        "tonalRamp": [
+          "#aab19a",
+          "#bcc2ac",
+          "#d2d7c6"
+        ]
       },
       "rule-strong": {
         "role": "neutral",
         "displayName": "Rule Strong",
         "canonical": "#8b9479",
-        "tonalRamp": ["#6f7a5f", "#8b9479", "#a8b096"]
+        "tonalRamp": [
+          "#6f7a5f",
+          "#8b9479",
+          "#a8b096"
+        ]
       }
     },
     "typographyMeta": {
@@ -83,6 +130,10 @@
       "code": {
         "displayName": "Code",
         "purpose": "代码行正文，行号列再降一档到 10.5px。"
+      },
+      "sources": {
+        "displayName": "字体来源",
+        "purpose": "Spectral 400 的 latin/latin-ext woff2 自托管于 web/public/fonts（约 27 KB），500/600 与拉丁扩展由 Google Fonts CDN 增强，中文走本机宋体族；离线时只退化字重不退化字族。"
       }
     },
     "shadows": [
@@ -100,9 +151,18 @@
       }
     ],
     "breakpoints": [
-      { "name": "wide", "value": "1100px" },
-      { "name": "tablet", "value": "860px" },
-      { "name": "phone", "value": "640px" }
+      {
+        "name": "wide",
+        "value": "1100px"
+      },
+      {
+        "name": "tablet",
+        "value": "860px"
+      },
+      {
+        "name": "phone",
+        "value": "640px"
+      }
     ]
   },
   "components": [
@@ -112,7 +172,7 @@
       "refersTo": "button-primary",
       "description": "全站唯一的主按钮：发起审查 / 新审查。墨色底，纸色字，直角。",
       "html": "<button class=\"ds-btn-primary\">发起审查</button>",
-      "css": ".ds-btn-primary { background: #1d2a22; color: #fbfcf6; border: 1px solid #1d2a22; border-radius: 0; padding: 7px 16px; font-family: Spectral, \"Songti SC\", SimSun, serif; font-size: 12px; cursor: pointer; white-space: nowrap; transition: background 180ms cubic-bezier(0.2,0,0.2,1); } .ds-btn-primary:hover { background: #2a3a30; } .ds-btn-primary:focus-visible { outline: 2px solid #1c5c4a; outline-offset: 2px; } .ds-btn-primary[disabled] { opacity: 0.5; cursor: progress; }"
+      "css": ".ds-btn-primary { background: #1d2a22; color: #fbfcf6; border: 1px solid #1d2a22; border-radius: 0; padding: 7px 16px; font-family: \"Spectral\", \"Songti SC\", \"SimSun\", \"Source Han Serif SC\", \"Noto Serif CJK SC\", \"Georgia\", serif; font-size: 12px; cursor: pointer; white-space: nowrap; transition: background 180ms cubic-bezier(0.2,0,0.2,1); } .ds-btn-primary:hover { background: #2a3a30; } .ds-btn-primary:focus-visible { outline: 2px solid #1c5c4a; outline-offset: 2px; } .ds-btn-primary[disabled] { opacity: 0.5; cursor: progress; }"
     },
     {
       "name": "Ghost Button",
@@ -128,7 +188,7 @@
       "refersTo": "segment-button",
       "description": "标题栏的模式（模型+规则 / 仅规则）与轮次（1 轮 / 3 轮）切换。整组共用 1px 外框，选中项换成更亮纸色。",
       "html": "<div class=\"ds-seg\" role=\"group\" aria-label=\"审查模式\"><button aria-pressed=\"true\">模型 + 规则</button><button aria-pressed=\"false\">仅规则</button></div>",
-      "css": ".ds-seg { display: inline-flex; border: 1px solid #6f7a5f; border-radius: 0; } .ds-seg button { background: transparent; color: #5f6a5b; border: 0; border-left: 1px solid #6f7a5f; border-radius: 0; padding: 5px 10px; font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 10.5px; letter-spacing: 0.08em; cursor: pointer; } .ds-seg button:first-child { border-left: 0; } .ds-seg button[aria-pressed=\"true\"] { background: #fbfcf6; color: #1d2a22; }"
+      "css": ".ds-seg { display: inline-flex; border: 1px solid #6f7a5f; border-radius: 0; } .ds-seg button { background: transparent; color: #5f6a5b; border: 0; border-left: 1px solid #6f7a5f; border-radius: 0; padding: 5px 10px; font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 10.5px; letter-spacing: 0.08em; cursor: pointer; } .ds-seg button:first-child { border-left: 0; } .ds-seg button[aria-pressed=\"true\"] { background: #fbfcf6; color: #1d2a22; }"
     },
     {
       "name": "Tick Cell (勾稽)",
@@ -142,28 +202,28 @@
       "kind": "custom",
       "description": "结论印章。21px 等宽短词 + 2px 外描边 + 1px inset 描边组成双线框，颜色随 block / pass / warn 切换。",
       "html": "<div class=\"ds-seal\" data-verdict=\"block\"><span>BLOCK</span></div>",
-      "css": ".ds-seal { border: 2px solid #a8342a; border-radius: 0; padding: 10px 14px; text-align: center; color: #a8342a; box-shadow: inset 0 0 0 1px rgba(168,52,42,0.28); } .ds-seal span { font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 21px; letter-spacing: 0.06em; font-weight: 700; } .ds-seal[data-verdict=\"pass\"] { border-color: #1c5c4a; color: #1c5c4a; box-shadow: inset 0 0 0 1px rgba(28,92,74,0.28); } .ds-seal[data-verdict=\"warn\"] { border-color: #8f5216; color: #8f5216; box-shadow: inset 0 0 0 1px rgba(143,82,22,0.28); }"
+      "css": ".ds-seal { border: 2px solid #a8342a; border-radius: 0; padding: 10px 14px; text-align: center; color: #a8342a; box-shadow: inset 0 0 0 1px rgba(168,52,42,0.28); } .ds-seal span { font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 21px; letter-spacing: 0.06em; font-weight: 700; } .ds-seal[data-verdict=\"pass\"] { border-color: #1c5c4a; color: #1c5c4a; box-shadow: inset 0 0 0 1px rgba(28,92,74,0.28); } .ds-seal[data-verdict=\"warn\"] { border-color: #8f5216; color: #8f5216; box-shadow: inset 0 0 0 1px rgba(143,82,22,0.28); }"
     },
     {
       "name": "Field Row",
       "kind": "input",
       "description": "横向字段行：左侧固定宽度 10.5px 等宽标签，右侧内容，中间一条竖线。整站复用了四次（PR 标题、diff 粘贴、记录、字段组）。",
       "html": "<div class=\"ds-field\"><label for=\"ds-pr\">PR 标题</label><input id=\"ds-pr\" placeholder=\"feat: 按 uid 查询用户\" /></div>",
-      "css": ".ds-field { display: grid; grid-template-columns: 132px minmax(0, 1fr); border: 1px solid #8b9479; border-radius: 0; background: #f7f8f1; } .ds-field > label { border-right: 1px solid #bcc2ac; padding: 10px 16px; font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 10.5px; letter-spacing: 0.08em; color: #5f6a5b; } .ds-field input { border: 0; padding: 10px 16px; background: transparent; font-family: Spectral, \"Songti SC\", SimSun, serif; font-size: 14px; color: #1d2a22; caret-color: #1c5c4a; } .ds-field:focus-within { border-color: #6f7a5f; }"
+      "css": ".ds-field { display: grid; grid-template-columns: 132px minmax(0, 1fr); border: 1px solid #8b9479; border-radius: 0; background: #f7f8f1; } .ds-field > label { border-right: 1px solid #bcc2ac; padding: 10px 16px; font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 10.5px; letter-spacing: 0.08em; color: #5f6a5b; } .ds-field input { border: 0; padding: 10px 16px; background: transparent; font-family: \"Spectral\", \"Songti SC\", \"SimSun\", \"Source Han Serif SC\", \"Noto Serif CJK SC\", \"Georgia\", serif; font-size: 14px; color: #1d2a22; caret-color: #1c5c4a; } .ds-field:focus-within { border-color: #6f7a5f; }"
     },
     {
       "name": "Findings Table",
       "kind": "custom",
       "description": "五列底稿表：勾稽 / 底稿行 / 等级 / 明细与改法 / 来源。表头 sticky 于 56px，640px 以下整表退化为记录块。",
       "html": "<table class=\"ds-findings\"><thead><tr><th>勾稽</th><th>底稿行</th><th>等级</th><th>明细与改法</th><th>来源</th></tr></thead><tbody><tr><td class=\"tick\"></td><td class=\"ref-cell\"><b>B-01</b> · 4</td><td class=\"lvl\" data-s=\"P0\">P0</td><td class=\"what\"><b>SQL 语句以字符串拼接/格式化方式构造后执行，存在注入风险。</b><span class=\"fix\">改法：改用参数化查询。</span></td><td class=\"src-col\"><span>规则</span><span>security</span></td></tr></tbody></table>",
-      "css": ".ds-findings { width: 100%; border-collapse: collapse; background: #f7f8f1; border: 1px solid #8b9479; } .ds-findings th { position: sticky; top: 56px; background: #f7f8f1; border-bottom: 1px solid #8b9479; padding: 9px 8px; text-align: left; font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 10.5px; font-weight: 400; letter-spacing: 0.08em; color: #5f6a5b; white-space: nowrap; } .ds-findings td { padding: 9px 12px; border-bottom: 1px solid #bcc2ac; vertical-align: top; font-size: 13.5px; color: #1d2a22; } .ds-findings .ref-cell { width: 104px; font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 11.5px; color: #5f6a5b; white-space: nowrap; } .ds-findings .lvl { width: 56px; font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 11.5px; font-weight: 700; } .ds-findings .lvl[data-s=\"P0\"] { color: #a8342a; } .ds-findings .lvl[data-s=\"P1\"] { color: #8f5216; } .ds-findings .lvl[data-s=\"P2\"] { color: #5f5c1f; } .ds-findings .what .fix { display: block; margin-top: 3px; color: #5f6a5b; font-size: 13px; } @media (max-width: 640px) { .ds-findings, .ds-findings tbody { display: block; } .ds-findings thead { display: none; } .ds-findings tbody tr { display: grid; grid-template-columns: 26px minmax(0,1fr) auto; gap: 0 8px; padding: 12px; margin-bottom: 10px; border: 1px solid #8b9479; background: #f7f8f1; } .ds-findings tbody td { border-bottom: 0; padding: 0; } }"
+      "css": ".ds-findings { width: 100%; border-collapse: collapse; background: #f7f8f1; border: 1px solid #8b9479; } .ds-findings th { position: sticky; top: 56px; background: #f7f8f1; border-bottom: 1px solid #8b9479; padding: 9px 8px; text-align: left; font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 10.5px; font-weight: 400; letter-spacing: 0.08em; color: #5f6a5b; white-space: nowrap; } .ds-findings td { padding: 9px 12px; border-bottom: 1px solid #bcc2ac; vertical-align: top; font-size: 13.5px; color: #1d2a22; } .ds-findings .ref-cell { width: 104px; font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 11.5px; color: #5f6a5b; white-space: nowrap; } .ds-findings .lvl { width: 56px; font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 11.5px; font-weight: 700; } .ds-findings .lvl[data-s=\"P0\"] { color: #a8342a; } .ds-findings .lvl[data-s=\"P1\"] { color: #8f5216; } .ds-findings .lvl[data-s=\"P2\"] { color: #5f5c1f; } .ds-findings .what .fix { display: block; margin-top: 3px; color: #5f6a5b; font-size: 13px; } @media (max-width: 640px) { .ds-findings, .ds-findings tbody { display: block; } .ds-findings thead { display: none; } .ds-findings tbody tr { display: grid; grid-template-columns: 26px minmax(0,1fr) auto; gap: 0 8px; padding: 12px; margin-bottom: 10px; border: 1px solid #8b9479; background: #f7f8f1; } .ds-findings tbody td { border-bottom: 0; padding: 0; } }"
     },
     {
       "name": "Index Rail",
       "kind": "nav",
       "description": "左侧 212px 底稿索引 A–E。每项三列：等宽字母 / 衬线名称 / 计数。当前项左侧 2px 墨绿竖条。",
       "html": "<nav class=\"ds-rail\"><ol><li><button aria-current=\"page\"><span class=\"letter\">A</span><span class=\"label\">审查结论</span><span class=\"count\">1</span></button></li><li><button><span class=\"letter\">B</span><span class=\"label\">缺陷明细</span><span class=\"count\">4</span></button></li></ol></nav>",
-      "css": ".ds-rail { width: 212px; border-right: 1px solid #8b9479; } .ds-rail ol { list-style: none; margin: 0; padding: 0; } .ds-rail button { width: 100%; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; align-items: baseline; border: 0; border-top: 1px solid #bcc2ac; border-left: 2px solid transparent; background: none; padding: 9px 14px; text-align: left; color: #5f6a5b; cursor: pointer; } .ds-rail button[aria-current=\"page\"] { border-left-color: #1c5c4a; color: #1d2a22; background: rgba(28,92,74,0.06); } .ds-rail .letter { font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 10.5px; } .ds-rail .label { font-size: 13.5px; } .ds-rail .count { font-family: \"Courier Prime\", \"Courier New\", monospace; font-size: 11px; }"
+      "css": ".ds-rail { width: 212px; border-right: 1px solid #8b9479; } .ds-rail ol { list-style: none; margin: 0; padding: 0; } .ds-rail button { width: 100%; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; align-items: baseline; border: 0; border-top: 1px solid #bcc2ac; border-left: 2px solid transparent; background: none; padding: 9px 14px; text-align: left; color: #5f6a5b; cursor: pointer; } .ds-rail button[aria-current=\"page\"] { border-left-color: #1c5c4a; color: #1d2a22; background: rgba(28,92,74,0.06); } .ds-rail .letter { font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 10.5px; } .ds-rail .label { font-size: 13.5px; } .ds-rail .count { font-family: \"Courier Prime\", \"Courier New\", ui-monospace, monospace; font-size: 11px; }"
     }
   ],
   "narrative": {
