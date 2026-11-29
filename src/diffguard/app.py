@@ -93,14 +93,12 @@ async def lifespan(app: FastAPI):
         await archive.stop()
 
 
-def _too_large_detail(size: int) -> str:
-    # 字节数写全：只写「约 1.0 MB」会被质疑「1.0 没超 1 啊」，边界上要能自证。
-    return (
-        f"这份 diff 有 {size:,} 字节（约 {size / 1_000_000:.1f} MB），"
-        "超过 1 MB 上限（1,000,000 字节）。"
-        "只挑要审的文件再发：git diff -- app/db.py > changes.patch，或分几次审查。"
-        "整仓 diff 塞进来，模型也只能看前几个文件，结论不可信。"
-    )
+# 前端选文件、前端粘贴、后端 413 三处共用同一句，避免同一个限制有三种说法。
+TOO_LARGE_DETAIL = (
+    "这份 diff 超过 1 MB 上限（1,000,000 字节）。"
+    "请您只挑要审的文件再发：git diff -- app/db.py > changes.patch，"
+    "或分几次审查。整仓 diff 塞进来，模型也只能看前几个文件，结论不可信。"
+)
 
 
 class BodyLimitMiddleware:
@@ -121,9 +119,7 @@ class BodyLimitMiddleware:
             return
         raw = dict(scope["headers"]).get(b"content-length", b"")
         if raw.isdigit() and int(raw) > self.limit:
-            body = json.dumps(
-                {"detail": _too_large_detail(int(raw))}, ensure_ascii=False
-            ).encode("utf-8")
+            body = json.dumps({"detail": TOO_LARGE_DETAIL}, ensure_ascii=False).encode("utf-8")
             await send(
                 {
                     "type": "http.response.start",
@@ -216,7 +212,7 @@ async def create_review(
     # 大小判定放在解析之前：解析一份超长文本本身就要几秒 CPU，先拒再算。
     size = len(payload.diff.encode("utf-8"))
     if size > MAX_DIFF_BYTES:
-        raise HTTPException(status_code=413, detail=_too_large_detail(size))
+        raise HTTPException(status_code=413, detail=TOO_LARGE_DETAIL)
 
     # 非 diff 输入不能放行：解析出 0 个文件时下游只会得到「0 缺陷 = 通过」，
     # 把「源码文件贴进来」误判成「代码没问题」。这是最坏的一种错法，必须拦。

@@ -51,14 +51,15 @@ export function looksLikeDiff(text) {
 /** 与服务端 MAX_DIFF_BYTES 同一个数：前端先拦，服务端才是裁决。 */
 export const MAX_DIFF_BYTES = 1_000_000;
 
+/** 超限提示与服务端 413 的 detail 一字不差，同一个限制不应有两种说法。 */
+export const TOO_LARGE_HINT =
+  "这份 diff 超过 1 MB 上限（1,000,000 字节）。请您只挑要审的文件再发：git diff -- app/db.py > changes.patch，或分几次审查。整仓 diff 塞进来，模型也只能看前几个文件，结论不可信。";
+
 /** 读文件并解码；超过上限直接拒绝，避免把整仓 diff 灌进上下文。 */
 export async function readDiffFile(file, limit = MAX_DIFF_BYTES) {
   if (!file) return { text: "", error: "" };
   if (file.size > limit) {
-    return {
-      text: "",
-      error: `「${file.name}」有 ${file.size.toLocaleString("en-US")} 字节（约 ${(file.size / 1_000_000).toFixed(1)} MB），超过 1 MB 上限。只挑要审的文件：git diff -- app/db.py > changes.patch。`,
-    };
+    return { text: "", error: TOO_LARGE_HINT };
   }
   const buffer = await file.arrayBuffer();
   const text = decodeDiffBuffer(buffer);

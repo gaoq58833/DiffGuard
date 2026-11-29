@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { MAX_DIFF_BYTES, looksLikeDiff, readDiffFile } from "../lib/decode.js";
+import { MAX_DIFF_BYTES, TOO_LARGE_HINT, looksLikeDiff, readDiffFile } from "../lib/decode.js";
 import { SAMPLE_DIFF, SAMPLE_TITLE } from "../lib/sample.js";
 
 const ARCHIVE_RE = /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|jar)$/i;
@@ -78,9 +78,7 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
     // 粘贴绕过了选文件那一道，这里补上；服务端还会再判一次
     const size = utf8Bytes(diff);
     if (size > MAX_DIFF_BYTES) {
-      setLocalError(
-        `内容有 ${size.toLocaleString("en-US")} 字节（约 ${(size / 1_000_000).toFixed(1)} MB），超过 1 MB 上限。只挑要审的文件：git diff -- app/db.py。`
-      );
+      setLocalError(TOO_LARGE_HINT);
       return;
     }
     setLocalError("");
