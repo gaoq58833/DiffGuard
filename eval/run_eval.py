@@ -5,16 +5,17 @@
     uv run python eval/run_eval.py --llm-only   # 只跑 LLM
     uv run python eval/run_eval.py --rules-only # 只跑规则
 
-指标口径（双轨）：
-- 召回：标注的预期问题中，被最终报告（缺陷 + 建议）以「同文件 + 行号 ±2 + 同类别」
+指标口径（双轨），对外只报这五项：
+- 召回率：标注的预期问题中，被最终报告（缺陷 + 建议）以「同文件 + 行号 ±2 + 同类别」
   命中的比例。建议也计入召回，否则把问题降级成 P3 就会白丢一次命中。
-- 缺陷精确率（主指标）：报告里 P0~P2 的条数中，能对上标注的比例。纯报告侧口径，
+- 结论准确率：每个用例只落一个三档结论（block / comment / pass），与
+  meta.expect_verdict 相同即算一次。分母是用例数，不是标注条数。
+- 缺陷准确率（主指标）：报告里 P0~P2 的条数中，能对上标注的比例。纯报告侧口径，
   分子分母同源，重复报告不会凭空消失；P3 建议不进这个分母。
-- 建议占比：P3 条数 / 报告总数，衡量报告有多吵，与缺陷精确率分开看。
-- 历史口径 precision：命中数 / (命中数 + 未匹配数)，只写进 JSON 供旧快照对比，不打印。
-- 结论一致：verdict 与 meta.expect_verdict 相同。
 - 幻觉率：被引用锚定拦下的条数 / 模型产出的总条数（evidence 对不上新增行即拦下）。
-- 降级率：三个专家中 status=error 的比例。
+- 建议占比：P3 条数 / 报告总数，衡量报告有多吵，不参与前四项。
+工程指标另列：降级率（三个专家中 status=error 的比例）、平均耗时。
+JSON 里另存历史口径 precision（命中 / (命中 + 未匹配)），仅供旧快照对比，不打印。
 """
 
 from __future__ import annotations
@@ -209,18 +210,19 @@ def print_table(title: str, rows: list[dict], s: dict) -> None:
             print(f"{'':<20}↳ 未匹配: {r['unmatched']}")
 
     print("\n-- 汇总 --")
-    for k in (
-        "recall",
-        "defect_precision",
-        "suggestion_ratio",
-        "verdict_accuracy",
-        "hallucination_rate",
-        "expert_error_rate",
-        "avg_latency_ms",
+    for label, key in (
+        ("召回率", "recall"),
+        ("结论准确率", "verdict_accuracy"),
+        ("缺陷准确率", "defect_precision"),
+        ("幻觉率", "hallucination_rate"),
+        ("建议占比", "suggestion_ratio"),
     ):
-        print(f"{k:<20}{s[k]}")
+        print(f"{label}：{s[key]}")
+    print("-- 工程指标 --")
+    print(f"降级率：{s['expert_error_rate']}")
+    print(f"平均耗时：{s['avg_latency_ms']} ms")
     print(
-        f"{'明细':<20}缺陷 {s['defect_matched']}/{s['defect_reported']}"
+        f"明细：缺陷 {s['defect_matched']}/{s['defect_reported']}"
         f"（未匹配 {s['defect_unmatched']}）  建议 {s['suggestions']} 条  报告合计 {s['reported']}"
     )
 
