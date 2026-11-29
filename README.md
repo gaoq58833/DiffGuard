@@ -377,6 +377,8 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 
 `PERF_BLOCKING_IO_IN_ASYNC` 与 `STY_COMPLEX_FUNC` 走 AST，能判断「调用是否在异步函数内」「函数是否被本次改动触及」；其余为逐行正则。只报新增行，存量代码不会刷屏。
 
+**构建产物不参与初筛。** 压缩后的 bundle 里到处是 SQL、`eval`、`path.join` 这类字面量，逐条报出来全是误报。所以两类文件会被整文件跳过：路径命中 `rules.skip_paths`（`*.min.js`、`*.lock`、`*/dist/*` 等），或新增行里有超过 `rules.max_line_chars`（默认 500）的长行。跳过的文件会写进报告的 `skipped_files`，结果页 E 节显示「规则初筛跳过 n 个文件」——沉默跳过会被读成「什么都没查出来」。
+
 ## 配置
 
 `config/models.yaml` 集中管理模型与预算，代码里不出现模型名。
@@ -398,6 +400,8 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `service.max_concurrent_reviews` | `4` | 服务层同时运行的审查数，超出排队 |
 | `rules.complexity_threshold` | `10` | 圈复杂度阈值 |
 | `rules.target_line_only` | `true` | 只对新增行报问题；设为 `false` 时连上下文行一起报 |
+| `rules.skip_paths` | 见 `config/models.yaml` | 不参与规则初筛的路径 glob（`*.min.js`、`*.lock`、`*/dist/*` 等） |
+| `rules.max_line_chars` | `500` | 单行超过该长度视为压缩/生成代码，整个文件跳过 |
 
 业务库参数（`database.*`）：
 

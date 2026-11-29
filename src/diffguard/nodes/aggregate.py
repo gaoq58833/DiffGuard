@@ -229,6 +229,7 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
             "summary_source": source,
             "stats": stats,
             "trace": trace,
+            "skipped_files": state.get("skipped_files", []),
             "steps": 1,
         }
 

@@ -51,6 +51,25 @@ class ServiceConfig(BaseModel):
 class RuleConfig(BaseModel):
     complexity_threshold: int = 10
     target_line_only: bool = True
+    # 构建产物与锁文件不参与规则初筛：压缩过的 bundle 里到处是 SQL、
+    # eval、path.join 这类字面量，逐条报出来只会制造误报。
+    skip_paths: list[str] = Field(
+        default_factory=lambda: [
+            "*.min.js",
+            "*.min.css",
+            "*.map",
+            "*-lock.json",
+            "*.lock",
+            "*/dist/*",
+            "*/build/*",
+            "*/node_modules/*",
+            "*/vendor/*",
+            "*/coverage/*",
+        ]
+    )
+    # 单行超过这个长度就当作生成/压缩代码，整个文件跳过。
+    # 手写源码极少有 500 字符的行，压缩产物的单行可达数万字符。
+    max_line_chars: int = 500
 
 
 class DatabaseConfig(BaseModel):

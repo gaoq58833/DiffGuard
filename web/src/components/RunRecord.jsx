@@ -4,9 +4,22 @@ const SOURCE_TEXT = {
   fallback_rejected: "代码生成（模型评语与结论冲突，已丢弃）",
 };
 
+// 后端回的是 "path(minified)" 这种机器串，界面上换成人话
+const SKIP_REASON = {
+  minified: "压缩代码，单行超长",
+  "build-artifact": "构建产物或锁文件",
+};
+
+function describeSkip(entry) {
+  const hit = /^(.*)\(([\w-]+)\)$/.exec(entry);
+  if (!hit) return entry;
+  return `${hit[1]}（${SKIP_REASON[hit[2]] || hit[2]}）`;
+}
+
 export default function RunRecord({ report, meta, health }) {
   const stats = report.stats || {};
   const errors = (report.trace || []).filter((t) => t.kind === "error");
+  const skipped = report.skipped_files || [];
   const model = health?.models?.aggregate || health?.models?.security || "—";
 
   return (
@@ -70,6 +83,16 @@ export default function RunRecord({ report, meta, health }) {
       {report.summary_source === "fallback_rejected" ? (
         <p className="notice">
           <b>评语已降级。</b>模型写出的评语与结论相反，护栏已丢弃它，改用代码摘要。
+        </p>
+      ) : null}
+
+      {skipped.length > 0 ? (
+        <p className="notice">
+          <b>规则初筛跳过 {skipped.length} 个文件。</b>
+          {skipped.slice(0, 3).map(describeSkip).join("；")}
+          {skipped.length > 3 ? " 等" : ""}
+          <br />
+          压缩产物里到处是 SQL、eval、path.join 这类字面量，逐条报出来全是误报，所以整文件跳过。
         </p>
       ) : null}
 

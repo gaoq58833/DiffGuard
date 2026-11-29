@@ -111,4 +111,6 @@ def merge_reports(
         trace=[event for report in reports for event in report.trace],
         summary=reports[0].summary,
         summary_source=reports[0].summary_source,
+        # 同一份 diff 各轮的跳过结果相同，取第一轮即可。
+        skipped_files=reports[0].skipped_files,
     )

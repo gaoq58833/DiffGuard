@@ -116,6 +116,9 @@ class ReviewReport(BaseModel):
     suggestions: list[Issue] = Field(default_factory=list)
     stats: dict[str, int] = Field(default_factory=dict)
     trace: list[TraceEvent] = Field(default_factory=list)
+    # 规则初筛跳过的文件（构建产物、压缩代码），形如 "path(minified)"。
+    # 沉默跳过会让人以为「没查出问题」，所以要显式回传。
+    skipped_files: list[str] = Field(default_factory=list)
     summary: str = ""  # 汇总节点生成的用户评论
     # 评语来源：llm=模型写；fallback=无模型/调用失败/空响应，代码拼；
     # fallback_rejected=模型写了与结论相反的表述，已丢弃改用代码摘要。

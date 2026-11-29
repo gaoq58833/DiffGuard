@@ -21,3 +21,6 @@ node_modules/
 
 # 本地默认 SQLite 库
 data/
+
+# 本地随手导出的 patch（不入库）
+/*.patch

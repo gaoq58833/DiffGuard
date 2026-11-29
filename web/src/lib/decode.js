@@ -1,0 +1,49 @@
+/**
+ * 把用户选中的文件解码成 diff 文本。
+ *
+ * 浏览器 FileReader.readAsText 默认按 UTF-8 解释，但 Windows PowerShell 5.1 的
+ * `git diff > changes.patch` 写的是 UTF-16LE，读出来会变成夹满 NUL 的乱码，
+ * 最后表现为「这不是 unified diff」——文件本身没错，是解码错。
+ * 这里按 BOM 与 NUL 分布判断真实编码，再做解码。
+ */
+
+function looksLikeUtf16Le(bytes) {
+  // 无 BOM 的 UTF-16LE：ASCII 字符每隔一字节就是 0x00
+  const probe = Math.min(bytes.length, 400);
+  if (probe < 8) return false;
+  let zeros = 0;
+  for (let i = 1; i < probe; i += 2) {
+    if (bytes[i] === 0) zeros += 1;
+  }
+  return zeros > probe / 4;
+}
+
+export function decodeDiffBuffer(buffer) {
+  const bytes = new Uint8Array(buffer);
+
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  }
+  if (looksLikeUtf16Le(bytes)) {
+    return new TextDecoder("utf-16le").decode(bytes);
+  }
+  // TextDecoder 默认会吃掉 UTF-8 BOM，正是想要的行为
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+/** 读文件并解码；超过 2 MB 直接拒绝，避免把整仓 diff 灌进上下文。 */
+export async function readDiffFile(file, limit = 2_000_000) {
+  if (!file) return { text: "", error: "" };
+  if (file.size > limit) {
+    return { text: "", error: "文件超过 2 MB，先切出需要审查的那一段。" };
+  }
+  const buffer = await file.arrayBuffer();
+  const text = decodeDiffBuffer(buffer);
+  if (!text.trim()) {
+    return { text: "", error: `「${file.name}」是空文件，检查一下生成命令是不是在仓库目录里跑的。` };
+  }
+  return { text, error: "" };
+}

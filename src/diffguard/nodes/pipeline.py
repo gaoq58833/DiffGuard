@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import time
 
-from ..config import Settings
+from ..config import RuleConfig, Settings
 from ..schemas import Issue, TraceEvent
 from ..state import PRReviewState
 from ..tools.ast_scan import scan_blocking_io, scan_complexity
@@ -39,30 +40,52 @@ async def parse_diff_node(state: PRReviewState) -> dict:
     }
 
 
-def _scan_files(files: list[FileDiff], settings: Settings) -> list[Issue]:
+def _skip_reason(fd: FileDiff, cfg: RuleConfig) -> str:
+    """构建产物与压缩代码不初筛，否则会在 bundle 里报出一片假 P0。"""
+    path = fd.path
+    for pattern in cfg.skip_paths:
+        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path, f"*/{pattern}"):
+            return "build-artifact"
+    if any(len(ln.text) > cfg.max_line_chars for ln in fd.added_lines):
+        return "minified"
+    return ""
+
+
+def _scan_files(files: list[FileDiff], settings: Settings) -> tuple[list[Issue], list[str]]:
     candidates: list[Issue] = []
+    skipped: list[str] = []
     for fd in files:
+        reason = _skip_reason(fd, settings.rules)
+        if reason:
+            skipped.append(f"{fd.path}({reason})")
+            continue
         candidates.extend(scan_rules(fd, settings.rules.target_line_only))
         candidates.extend(scan_complexity(fd, settings.rules.complexity_threshold))
         candidates.extend(scan_blocking_io(fd))
-    return candidates
+    return candidates, skipped
 
 
 def make_static_scan(settings: Settings):
     async def static_scan_node(state: PRReviewState) -> dict:
         started = time.perf_counter()
-        candidates = await asyncio.to_thread(_scan_files, state.get("files", []), settings)
+        candidates, skipped = await asyncio.to_thread(
+            _scan_files, state.get("files", []), settings
+        )
         elapsed = int((time.perf_counter() - started) * 1000)
         rules_hit = sorted({c.rule_id for c in candidates})
+        detail = f"candidates={len(candidates)} rules={rules_hit}"
+        if skipped:
+            detail += f" skipped={skipped}"
         return {
             "candidates": candidates,
             "issues": candidates,
+            "skipped_files": skipped,
             "trace": [
                 TraceEvent(
                     node="static_scan",
                     kind="tool",
                     tool="static_scan",
-                    detail=f"candidates={len(candidates)} rules={rules_hit}",
+                    detail=detail,
                     elapsed_ms=elapsed,
                 )
             ],

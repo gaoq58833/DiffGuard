@@ -22,6 +22,8 @@ class PRReviewState(TypedDict, total=False):
 
     # 候选组（静态初筛，与 Agent 结论分开存放）
     candidates: list[Issue]
+    # 规则初筛跳过的文件（构建产物、压缩代码），形如 "path(minified)"
+    skipped_files: list[str]
 
     # 控制组
     dispatch: list[str]

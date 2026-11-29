@@ -14,6 +14,8 @@ colors:
   severity-p1: "#8f5216"
   severity-p2: "#5f5c1f"
   muted: "#5f6a5b"
+  status-ok: "#6fae8f"
+  status-warn: "#d9a521"
 typography:
   display:
     fontFamily: "Spectral, Songti SC, SimSun, Source Han Serif SC, Noto Serif CJK SC, Georgia, serif"
@@ -119,6 +121,9 @@ components:
 - **Leaf Raised(#fbfcf6)**: 再亮一档，用于悬停行、分段控件选中态、输入框内部。
 - **Ink(#1d2a22)**: 正文墨色。**Ink Soft(#3a463c)**: 次级正文。**Muted(#5f6a5b)**: 标签、行号、元信息。
 - **Rule(#bcc2ac)**: 行内分隔线。**Rule Strong(#8b9479)**: 区块边框与表头下沿。
+
+### Status
+- **Status OK(#6fae8f) / Status Warn(#d9a521)**: 只用于标题栏那个 6px 服务状态点。深色栏上纸面配色对比度不够，所以这两个颜色只此一处，不得扩散到纸面区块。
 
 ### Named Rules
 **The Two Pens Rule.** 暗红只标"待勾稽"与"最严重"，墨绿只标"可跳转"与"焦点"。任何第三种用途出现前，先证明它不能被这两支笔之一表达。

@@ -41,6 +41,9 @@
   --p1: #8f5216;
   --p2: #5f5c1f;
   --muted: #5f6a5b;
+  /* 深色栏上的服务状态点：纸面配色在这里对比度不够，单独两档 */
+  --ok: #6fae8f;
+  --warn: #d9a521;
 
   --serif: "Spectral", "Songti SC", "SimSun", "Source Han Serif SC",
     "Noto Serif CJK SC", "Georgia", serif;
@@ -210,10 +213,10 @@ textarea {
 .health .dot {
   width: 6px;
   height: 6px;
-  background: #6fae8f;
+  background: var(--ok);
 }
 .health.warn .dot {
-  background: #d9a521;
+  background: var(--warn);
 }
 .health.down .dot {
   background: var(--pencil);

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { readDiffFile } from "../lib/decode.js";
 import { SAMPLE_DIFF, SAMPLE_TITLE } from "../lib/sample.js";
 
 export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disabled, llmNote }) {
@@ -6,19 +7,19 @@ export default function Intake({ diff, title, onDiff, onTitle, onSubmit, disable
   const [localError, setLocalError] = useState("");
   const fileRef = useRef(null);
 
-  function readFile(file) {
+  async function readFile(file) {
     if (!file) return;
-    if (file.size > 2_000_000) {
-      setLocalError("文件超过 2 MB，先切出需要审查的那一段。");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      onDiff(String(reader.result || ""));
+    try {
+      const { text, error } = await readDiffFile(file);
+      if (error) {
+        setLocalError(error);
+        return;
+      }
+      onDiff(text);
       setLocalError("");
-    };
-    reader.onerror = () => setLocalError("读取文件失败，试试直接粘贴内容。");
-    reader.readAsText(file);
+    } catch {
+      setLocalError("读取文件失败，试试直接粘贴内容。");
+    }
   }
 
   function submit(event) {

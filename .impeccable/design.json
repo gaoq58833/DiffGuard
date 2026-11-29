@@ -104,6 +104,14 @@
           "#8b9479",
           "#a8b096"
         ]
+      },
+      "status-ok": {
+        "displayName": "Status OK",
+        "purpose": "标题栏服务状态点（正常）。深色栏专用，不进纸面。"
+      },
+      "status-warn": {
+        "displayName": "Status Warn",
+        "purpose": "标题栏服务状态点（降级/仅规则）。深色栏专用，不进纸面。"
       }
     },
     "typographyMeta": {
