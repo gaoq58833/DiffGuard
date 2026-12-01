@@ -21,6 +21,7 @@ DiffGuard 把这三件事拆开：规则做零成本初筛，三个专家 Agent 
 - **输入有门槛**：只认真的 unified diff（解析不到 hunk 回 `422`）、一份上限 1 MB（回 `413`）。宁可拒收，也不给一个「0 缺陷 = 通过」的假结论。
 - **HTTP 服务**：与 CLI 共用同一内核，FastAPI 暴露 `/review`，图在启动时编译一次。
 - **审查记录入库**：每次审查写进业务库（MySQL / SQLite，SQLAlchemy 异步 ORM），可按时间倒序列出、按 id 取回；库连不上只降级，不影响审查返回。
+- **可中途取消**：`POST /review/{id}/cancel` 真的停掉图（连同三路专家），并发槽立刻释放；取消的那次也入库，标记 `cancelled`、不给结论。
 - **可选多轮投票**：`--rounds 3` 并行三轮，P0/P1 取并集、P2/P3 取多数票，用于压低"同一份 diff 两次结果不一致"，默认单轮（收益实测见「多轮审查」）。
 
 ## 快速开始
@@ -47,7 +48,7 @@ uv run diffguard review --diff tests/fixtures/sample.patch --title "feat: 按 ui
 进程退出码为 `2`。跑单测：
 
 ```powershell
-uv run pytest        # 102 passed, 2 skipped（跳过的是要真 PostgreSQL 的用例）
+uv run pytest        # 105 passed, 2 skipped（跳过的是要真 PostgreSQL 的用例）
 ```
 
 也可以起 HTTP 服务：
@@ -96,8 +97,9 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 | --- | --- | --- |
 | `GET` | `/health` | 返回模型映射、是否启用模型、并发上限、业务库状态 |
 | `POST` | `/review` | 提交 diff，返回与 `--json` 同构的 `ReviewReport` |
+| `POST` | `/review/{request_id}/cancel` | 取消一次正在跑的审查；找不到或已跑完回 `cancelled: false` |
 | `GET` | `/reviews` | 审查记录列表（`limit`、`offset`），只回标量列，不含报告全文 |
-| `GET` | `/reviews/{id}` | 取回一条记录：`{meta, report, diff}` |
+| `GET` | `/reviews/{id}` | 取回一条记录：`{meta, report, diff}`；被取消的 `report` 为 `null` |
 
 请求体：
 
@@ -124,6 +126,22 @@ curl -sD - -o /dev/null -X POST localhost:8000/review \
 ```
 
 库没启用时 `/reviews` 返回 `503` 并说明原因，`/review` 照常返回 200。
+
+### 主动取消
+
+`POST /review` 可以带一个 `X-Review-Request` 头（32 位十六进制），服务端把它当成这次任务的名字；不带就自己生成一个，只是没法取消。要停的时候：
+
+```bash
+curl -s -X POST localhost:8000/review/3f2a9c8b7d6e5f403122334455667788/cancel
+# {"cancelled":true,"stopped":true}
+```
+
+取消生效时 `/review` 那条请求回 `409`（`这次审查已被取消，没有结论。`），而不是 200——没有结论就是没有结论，不伪造一份 `pass`。四个细节：
+
+- **并发槽立刻还回去**：信号量在任务内部，取消连同槽位一起释放；否则被取消的审查会继续占着名额。
+- **仍然落库**，`review_runs.status` 记 `cancelled`、`verdict` 为 `NULL`、条数为 0。这样历史列表能看出「这次跑过又被放弃了」，而不是像什么都没发生。
+- **检查点留下半截快照**：图跑到哪一步就停在哪一步，PG 里能查到 `2~5` 个快照而非完整的 7 个。这是有用的痕迹，不做清理。
+- **只支持单副本**：任务表在进程内存里，多副本时取消请求落到别的实例会得到 `cancelled: false`；那种部署需要换成库里的取消标记。当前默认是单进程 4 槽。
 
 ## 网页界面
 

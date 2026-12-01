@@ -29,7 +29,7 @@ export async function fetchHealth() {
   return res.json();
 }
 
-export async function runReview({ diff, title, useLlm, rounds }, signal) {
+export async function runReview({ diff, title, useLlm, rounds, requestId }, signal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   if (signal) signal.addEventListener("abort", () => controller.abort(), { once: true });
@@ -37,7 +37,11 @@ export async function runReview({ diff, title, useLlm, rounds }, signal) {
   try {
     const res = await fetch("/review", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        // 服务端靠它把这次任务登记下来，取消时按同一个 id 找
+        ...(requestId ? { "x-review-request": requestId } : {}),
+      },
       body: JSON.stringify({
         diff,
         pr_title: title,
@@ -47,6 +51,9 @@ export async function runReview({ diff, title, useLlm, rounds }, signal) {
       signal: controller.signal,
     });
 
+    if (res.status === 409) {
+      throw new ReviewError("这次审查已被取消，没有结论。", { kind: "cancelled", status: 409 });
+    }
     if (res.status === 504) {
       throw new ReviewError("审查超时：服务端在限定时间内没有跑完。可以先只跑规则，或缩小这段 diff。", {
         kind: "timeout",
@@ -80,6 +87,37 @@ export async function runReview({ diff, title, useLlm, rounds }, signal) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** 生成 32 位十六进制的请求 id。
+ *
+ *  crypto.randomUUID 只在安全上下文（https / localhost）里存在，
+ *  用 http 访问内网 IP 时它是 undefined，所以留一条 getRandomValues 的退路。
+ */
+export function newRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "");
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** 请求服务端停止某次审查。
+ *
+ * 刻意不 abort 那个 /review 请求：一个请求对应一个响应，
+ * 取消是否生效以 /review 回来的 409 为准，不在客户端猜测。
+ * 返回 false 表示服务端说「已经跑完了」或「没有这个 id」。
+ */
+export async function cancelReview(requestId) {
+  if (!requestId) return false;
+  const res = await fetch(`/review/${encodeURIComponent(requestId)}/cancel`, {
+    method: "POST",
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw new ReviewError("取消请求没有送达服务端。", { kind: "network", status: res.status });
+  const body = await res.json();
+  return Boolean(body.cancelled);
 }
 
 /** 历史列表。库没启用时返回空数组，界面不显示这一块。 */

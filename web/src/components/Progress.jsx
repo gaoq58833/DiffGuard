@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 const NODES = ["解析 diff", "静态初筛", "派发专家", "汇总定级"];
 
-export default function Progress({ startedAt, rounds, mode }) {
+export default function Progress({ startedAt, rounds, mode, onStop, stopping }) {
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -36,6 +36,12 @@ export default function Progress({ startedAt, rounds, mode }) {
           ? "只跑规则，通常不到 1 秒"
           : `${rounds} 轮并行 · 单轮约 7 s · 三轮 token 三倍、耗时近似不变`}
       </p>
+      <div className="progress-foot">
+        <button type="button" className="ghost" onClick={onStop} disabled={stopping}>
+          {stopping ? "正在停止…" : "停止这次审查"}
+        </button>
+        <span className="ref">停的是这次审查，输入框里的 diff 不动</span>
+      </div>
     </section>
   );
 }

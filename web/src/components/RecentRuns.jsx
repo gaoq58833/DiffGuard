@@ -1,4 +1,4 @@
-const VERDICT_TEXT = { block: "阻断", comment: "评论", pass: "放行" };
+const VERDICT_TEXT = { block: "阻断", comment: "评论", pass: "放行", cancelled: "已取消" };
 
 function stamp(iso) {
   if (!iso) return "—";
@@ -23,11 +23,11 @@ export default function RecentRuns({ items, onOpen, busy }) {
             <button type="button" onClick={() => onOpen(run.id)} disabled={busy}>
               <span className="when num">{stamp(run.at)}</span>
               <span className="what">{run.pr_title || "无标题 diff"}</span>
-              <span className="tag" data-v={run.verdict}>
-                {VERDICT_TEXT[run.verdict] || run.verdict}
+              <span className="tag" data-v={run.status === "cancelled" ? "cancelled" : run.verdict}>
+                {run.status === "cancelled" ? VERDICT_TEXT.cancelled : VERDICT_TEXT[run.verdict] || run.verdict}
               </span>
               <span className="tally num">
-                {run.issues} 条
+                {run.status === "cancelled" ? "无结论" : `${run.issues} 条`}
                 {run.p0 > 0 ? ` · P0 ${run.p0}` : ""}
               </span>
               <span className="go">打开</span>

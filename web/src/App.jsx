@@ -5,7 +5,15 @@ import Masthead from "./components/Masthead.jsx";
 import Progress from "./components/Progress.jsx";
 import RecentRuns from "./components/RecentRuns.jsx";
 import ResultSheet from "./components/ResultSheet.jsx";
-import { fetchHealth, listReviews, loadReview, ReviewError, runReview } from "./lib/api.js";
+import {
+  cancelReview,
+  fetchHealth,
+  listReviews,
+  loadReview,
+  newRequestId,
+  ReviewError,
+  runReview,
+} from "./lib/api.js";
 import { parseDiff } from "./lib/diff.js";
 import {
   clearLastReview,
@@ -35,7 +43,10 @@ export default function App() {
   const [active, setActive] = useState("sec-a");
   const [recent, setRecent] = useState([]);
   const [opening, setOpening] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopped, setStopped] = useState(false);
   const abortRef = useRef(null);
+  const requestIdRef = useRef(null);
 
   // 开发态的截图夹具：dev/fixture.html 注入一次真实响应，生产构建里这段会被摇掉
   const seed = import.meta.env.DEV ? window.__DIFFGUARD_FIXTURE__ : null;
@@ -102,13 +113,18 @@ export default function App() {
     setStartedAt(t0);
     setPhase("running");
     setError(null);
+    setStopped(false);
+    setStopping(false);
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    // 取消要按 id 找服务端那次任务，所以 id 在发请求前就定下来
+    const requestId = newRequestId();
+    requestIdRef.current = requestId;
 
     try {
       const { review, runId } = await runReview(
-        { diff: draft.diff, title: draft.title, useLlm: mode === "llm", rounds },
+        { diff: draft.diff, title: draft.title, useLlm: mode === "llm", rounds, requestId },
         controller.signal,
       );
       const nextMeta = {
@@ -123,15 +139,38 @@ export default function App() {
       setReport(review);
       setMeta(nextMeta);
       setPhase("done");
+      setStopping(false);
       saveLastReview({ report: review, meta: nextMeta, diff: draft.diff });
       refreshRecent();
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       const kind = err instanceof ReviewError ? err.kind : "network";
+      // 取消不是错误：回到录入页，草稿一个字都不动，换成正确的那份就能重发
+      if (kind === "cancelled") {
+        setStopped(true);
+        setPhase("idle");
+        setStopping(false);
+        refreshRecent();
+        return;
+      }
       setError({ message: err.message || "审查失败。", hint: HINTS[kind] || "", status: err.status });
       setPhase("error");
+      setStopping(false);
     }
   }, [draft, mode, phase, rounds]);
+
+  /** 停止一次跑到一半的审查。不 abort fetch：等 /review 自己回 409，
+   *  这样「界面已停、服务端还在写」这种分叉不会出现。 */
+  const stop = useCallback(async () => {
+    if (phase !== "running" || stopping) return;
+    setStopping(true);
+    try {
+      await cancelReview(requestIdRef.current);
+    } catch {
+      // 取消请求都发不出去，说明连接已经坏了：退回客户端 abort，至少别再等
+      abortRef.current?.abort();
+    }
+  }, [phase, stopping]);
 
   const files = useMemo(() => (report ? parseDiff(draft.diff) : []), [report, draft.diff]);
 
@@ -189,6 +228,14 @@ export default function App() {
       setReport(record.report);
       setMeta(nextMeta);
       setDraft({ diff: record.diff || "", title: nextMeta.title });
+      if (!record.report) {
+        // 取消的存档只有元数据：没有结论可显示，把 diff 交给录入页让人重跑
+        setMeta(null);
+        setStopped(true);
+        setPhase("idle");
+        window.scrollTo({ top: 0 });
+        return;
+      }
       setPhase("done");
       saveLastReview({ report: record.report, meta: nextMeta, diff: record.diff || "" });
       window.scrollTo({ top: 0 });
@@ -245,7 +292,20 @@ export default function App() {
               </div>
 
               {phase === "running" ? (
-                <Progress startedAt={startedAt} rounds={rounds} mode={mode} />
+                <Progress
+                  startedAt={startedAt}
+                  rounds={rounds}
+                  mode={mode}
+                  onStop={stop}
+                  stopping={stopping}
+                />
+              ) : null}
+
+              {stopped && phase !== "running" ? (
+                <p className="notice" role="status">
+                  这次审查已停止，没有结论。输入框里的 diff 一个字没动，
+                  换成正确的那份再发起。
+                </p>
               ) : null}
 
               {phase === "error" && error ? (

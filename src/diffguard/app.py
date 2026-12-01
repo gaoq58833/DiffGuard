@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import mimetypes
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -43,6 +44,14 @@ MAX_BODY_BYTES = 1_400_000
 # 自托管的 woff2 在部分 Windows 上不在 mimetypes 表里，会被当成
 # application/octet-stream 发出去；显式登记，避免浏览器拒绝加载字体。
 mimetypes.add_type("font/woff2", ".woff2")
+
+# 正在跑的审查：request_id -> task。取消接口按这个表找任务。
+# 单进程内存表，够用且没有额外依赖；代价是多副本时取消请求落到别的实例就找不到
+# （那时候需要 Redis 或库里的取消标记）。当前部署就是单进程 4 槽，先按单副本做。
+_RUNNING: dict[str, asyncio.Task] = {}
+# 只接受 16~32 位十六进制：request_id 由客户端生成，不收任意字符串，
+# 否则一个脚本可以用长键把这张表撑大。
+_REQUEST_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
 
 log = logging.getLogger("diffguard.app")
 
@@ -219,6 +228,37 @@ async def _archive(
         return None
 
 
+async def _archive_cancelled(
+    request: Request,
+    *,
+    diff: str,
+    pr_title: str,
+    use_llm: bool,
+    rounds: int,
+    duration_ms: int,
+) -> str | None:
+    """取消也要留一条记录：没有结论，但确实跑过、确实烧了 token。
+
+    不写的话，历史列表看起来像是「什么都没发生」，而实际上并发槽被占过、
+    模型可能已经计费。存档失败同样只记日志。
+    """
+    archive = getattr(request.app.state, "archive", None)
+    if archive is None or not archive.enabled:
+        return None
+    try:
+        return await archive.save_cancelled(
+            diff=diff,
+            pr_title=pr_title,
+            use_llm=use_llm,
+            rounds=rounds,
+            duration_ms=duration_ms,
+            models={a: c.name for a, c in request.app.state.settings.models.items()},
+        )
+    except Exception as exc:
+        log.warning("取消记录存档失败：%s: %s", type(exc).__name__, exc)
+        return None
+
+
 @app.post("/review", response_model=ReviewReport)
 async def create_review(
     payload: ReviewRequest, request: Request, response: Response
@@ -250,34 +290,69 @@ async def create_review(
             status_code=422,
             detail="这批变更只有二进制文件或纯重命名，没有可审的代码行。",
         )
-    try:
-        # 每次请求一条独立的检查点线程；多轮时各轮再分叉，避免三条线写同一条记录
-        thread_id = uuid4().hex
+    # 客户端自带 request_id，取消接口才找得到这次任务；没有就自己生成一个，
+    # 老客户端（不带这个头）仍然可用，只是没法主动取消。
+    request_id = request.headers.get("X-Review-Request", "")
+    if not _REQUEST_ID_RE.match(request_id):
+        request_id = uuid4().hex
+
+    # 每次请求一条独立的检查点线程；多轮时各轮再分叉，避免三条线写同一条记录
+    thread_id = uuid4().hex
+
+    async def execute() -> ReviewReport:
+        """把「占槽 + 跑图」整体做成一个 task。
+
+        信号量必须在这层里面：取消发生时连同槽位一起释放，
+        否则取消掉的审查会一直占着并发额度等它自己跑完。
+        """
         async with request.app.state.slots:
             if rounds <= 1:
-                report = await run_graph(
+                return await run_graph(
                     graph, payload.diff, payload.pr_title, settings, thread_id=thread_id
                 )
-            else:
-                reports = await asyncio.gather(
-                    *[
-                        run_graph(
-                            graph,
-                            payload.diff,
-                            payload.pr_title,
-                            settings,
-                            thread_id=f"{thread_id}-r{i}",
-                        )
-                        for i in range(rounds)
-                    ]
-                )
-                report = merge_reports(
-                    list(reports),
-                    strategy="majority",
-                    p1_block_threshold=settings.verdict.p1_block_threshold,
-                )
+            reports = await asyncio.gather(
+                *[
+                    run_graph(
+                        graph,
+                        payload.diff,
+                        payload.pr_title,
+                        settings,
+                        thread_id=f"{thread_id}-r{i}",
+                    )
+                    for i in range(rounds)
+                ]
+            )
+            return merge_reports(
+                list(reports),
+                strategy="majority",
+                p1_block_threshold=settings.verdict.p1_block_threshold,
+            )
+
+    task = asyncio.create_task(execute())
+    _RUNNING[request_id] = task
+    task.add_done_callback(lambda _t: _RUNNING.pop(request_id, None))
+    try:
+        report = await task
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="审查超时") from exc
+    except asyncio.CancelledError:
+        # task.cancelled() 为真才是我们主动取消的；否则是外层被取消（如进程退出），
+        # 那种情况不该写一条「用户取消」的记录，也不该伪装成 409。
+        if not task.cancelled():
+            raise
+        elapsed = int((time.perf_counter() - started) * 1000)
+        await _archive_cancelled(
+            request,
+            diff=payload.diff,
+            pr_title=payload.pr_title,
+            use_llm=use_llm,
+            rounds=rounds,
+            duration_ms=elapsed,
+        )
+        log.info("审查已取消 request_id=%s 用时=%dms", request_id, elapsed)
+        raise HTTPException(
+            status_code=409, detail="这次审查已被取消，没有结论。"
+        ) from None
 
     run_id = await _archive(
         request,
@@ -294,6 +369,24 @@ async def create_review(
     if request.app.state.checkpoints.enabled:
         response.headers["X-Checkpoint-Thread"] = thread_id
     return report
+
+
+@app.post("/review/{request_id}/cancel")
+async def cancel_review(request_id: str) -> dict:
+    """按 request_id 取消一次正在跑的审查。
+
+    找不到或已经跑完都回 200 + cancelled=false：前端不必区分「id 写错了」和
+    「取消晚了一步」，两种情况它要做的事都一样——继续显示结果。
+    """
+    task = _RUNNING.get(request_id)
+    if task is None or task.done():
+        return {"cancelled": False, "reason": "not_running"}
+
+    task.cancel()
+    # 用 wait 而不是 await task：直接 await 一个已取消的任务会把 CancelledError
+    # 抛进这个取消接口自己身上，可能导致连响应都发不出去。
+    await asyncio.wait({task}, timeout=5)
+    return {"cancelled": True, "stopped": task.done()}
 
 
 @app.get("/reviews")

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Index, Integer, String, Text, select
+from sqlalchemy import JSON, DateTime, Index, Integer, String, Text, inspect, select, text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -60,6 +60,8 @@ class ReviewRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     pr_title: Mapped[str] = mapped_column(String(MAX_TITLE), default="", nullable=False)
+    # completed | cancelled：取消的那次没有结论，但确实发生过，也要留痕
+    status: Mapped[str] = mapped_column(String(16), default="completed", nullable=False)
     verdict: Mapped[str | None] = mapped_column(String(16), default=None)
     use_llm: Mapped[bool] = mapped_column(default=True, nullable=False)
     rounds: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -132,6 +134,7 @@ class ReviewArchive:
             if self._config.auto_create:
                 async with self._engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
+                    await conn.run_sync(self._add_missing_columns)
             else:
                 # 不建表也要确认能连通，否则启动时的"成功"是假的
                 async with self._engine.connect() as conn:
@@ -139,6 +142,25 @@ class ReviewArchive:
         except Exception:
             await self.stop()
             raise
+
+    @staticmethod
+    def _add_missing_columns(sync_conn) -> None:
+        """create_all 只建新表，不给老表补列。status 是后加的，这里补一次。
+
+        为什么用 ALTER 而不是删表重建：表里是用户的历史审查，删了就没了。
+        默认值必须给，否则已有的行没法满足 NOT NULL。
+        """
+        inspector = inspect(sync_conn)
+        if "review_runs" not in inspector.get_table_names():
+            return
+        columns = {c["name"] for c in inspector.get_columns("review_runs")}
+        if "status" not in columns:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE review_runs "
+                    "ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'completed'"
+                )
+            )
 
     async def stop(self) -> None:
         if self._engine is not None:
@@ -182,6 +204,7 @@ class ReviewArchive:
         row = ReviewRun(
             id=run_id,
             pr_title=(pr_title or "")[:MAX_TITLE],
+            status="completed",
             verdict=report.verdict.value,
             use_llm=use_llm,
             rounds=rounds,
@@ -198,10 +221,51 @@ class ReviewArchive:
             diff_text=diff if self._config.store_diff else None,
             error=(error or None),
         )
+        return await self._insert(row)
+
+    async def save_cancelled(
+        self,
+        *,
+        diff: str,
+        pr_title: str,
+        use_llm: bool,
+        rounds: int,
+        duration_ms: int,
+        models: dict[str, str] | None = None,
+    ) -> str:
+        """用户主动取消也要留痕：没有结论，但确实跑过。
+
+        报告存空对象、verdict 存 NULL，不伪造一份 pass。
+        存档里出现「已取消却写着放行」，比没有记录更坏。
+        """
+        raw = diff.encode("utf-8")
+        row = ReviewRun(
+            id=uuid.uuid4().hex,
+            pr_title=(pr_title or "")[:MAX_TITLE],
+            status="cancelled",
+            verdict=None,
+            use_llm=use_llm,
+            rounds=rounds,
+            issue_count=0,
+            p0=0,
+            p1=0,
+            p2=0,
+            suggestion_count=0,
+            duration_ms=duration_ms,
+            diff_sha256=hashlib.sha256(raw).hexdigest(),
+            diff_bytes=len(raw),
+            models=dict(models or {}),
+            report={},
+            diff_text=diff if self._config.store_diff else None,
+            error=None,
+        )
+        return await self._insert(row)
+
+    async def _insert(self, row: ReviewRun) -> str:
         async with self._sessions()() as session:
             session.add(row)
             await session.commit()
-        return run_id
+        return row.id
 
     # ── 读取 ────────────────────────────────────────────────
 
@@ -212,6 +276,7 @@ class ReviewArchive:
                 ReviewRun.id,
                 ReviewRun.created_at,
                 ReviewRun.pr_title,
+                ReviewRun.status,
                 ReviewRun.verdict,
                 ReviewRun.issue_count,
                 ReviewRun.p0,
@@ -233,6 +298,7 @@ class ReviewArchive:
                 "id": r.id,
                 "at": _iso(r.created_at),
                 "pr_title": r.pr_title,
+                "status": r.status,
                 "verdict": r.verdict,
                 "issues": r.issue_count,
                 "p0": r.p0,
@@ -256,6 +322,7 @@ class ReviewArchive:
                 "id": row.id,
                 "at": _iso(row.created_at),
                 "pr_title": row.pr_title,
+                "status": row.status,
                 "verdict": row.verdict,
                 "use_llm": row.use_llm,
                 "rounds": row.rounds,
@@ -265,6 +332,7 @@ class ReviewArchive:
                 "models": row.models or {},
                 "error": row.error,
             },
-            "report": row.report,
+            # 取消的那次没有结论：返回 null 而不是 {}，让调用方一眼看出「这里没有报告」
+            "report": row.report if row.status == "completed" else None,
             "diff": row.diff_text,
         }
