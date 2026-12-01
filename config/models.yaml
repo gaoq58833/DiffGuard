@@ -56,3 +56,13 @@ database:
   max_overflow: 10
   pool_recycle_seconds: 1800         # 避开 MySQL wait_timeout
   echo: false
+
+# 检查点：图执行每一步的完整状态，落 PostgreSQL，供回放与排查。
+# 和上面的业务库是两套：业务库存「结果」，这里存「过程」。
+# 表由 LangGraph 自带 schema 创建，本项目不自建字段。
+# url 置空即关闭；用 libpq 串（postgresql://...），不是 SQLAlchemy 方言串。
+checkpoint:
+  url: ""
+  auto_setup: true                   # 启动时建表；表已在则跳过
+  pool_size: 5
+  connect_timeout_seconds: 10        # 库没起来时别拖住应用启动

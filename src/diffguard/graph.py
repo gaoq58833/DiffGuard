@@ -12,6 +12,8 @@ START -> parse_diff -> static_scan -> supervisor
 from __future__ import annotations
 
 import asyncio
+from typing import Any
+from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
@@ -70,14 +72,19 @@ async def run_graph(
     diff_text: str,
     pr_title: str = "",
     settings: Settings | None = None,
+    thread_id: str | None = None,
 ) -> ReviewReport:
-    """在已编译的图上跑一次审查。服务层复用同一张图，不必每次请求重建。"""
+    """在已编译的图上跑一次审查。服务层复用同一张图，不必每次请求重建。
+
+    thread_id 是检查点的行标识：给了才会把每步 state 落到外部存储。
+    没配检查点时传了也无害——图不认识这个键，只是白传。
+    """
     settings = settings or load_settings()
+    config: dict[str, Any] = {"recursion_limit": 50}
+    if thread_id:
+        config["configurable"] = {"thread_id": thread_id}
     async with asyncio.timeout(settings.budget.task_timeout_seconds):
-        state = await model_graph.ainvoke(
-            _initial_state(diff_text, pr_title),
-            config={"recursion_limit": 50},
-        )
+        state = await model_graph.ainvoke(_initial_state(diff_text, pr_title), config=config)
     return ReviewReport(
         verdict=Verdict(state.get("final_verdict", "pass")),
         issues=state.get("final_issues", []),
@@ -96,19 +103,27 @@ async def review(
     settings: Settings | None = None,
     use_llm: bool = True,
     rounds: int = 1,
+    checkpointer=None,
 ) -> ReviewReport:
     """入口。rounds>1 时并行跑多轮并按位置投票合并。
 
     多轮的定位是**稳定性**，不是提准确率：实测三分之二的条目每轮都会复现，
     投票只能改变边界判断，因此默认仍是单轮，多轮作为可选项。
     规则链路本身确定，忽略 rounds。
+
+    每次调用给一个独立的 thread_id：多轮并行时三条线各写各的，
+    否则三个协程会往同一条检查点记录上叠，状态互相覆盖。
     """
     settings = settings or load_settings()
-    graph = build_graph(settings, use_llm=use_llm)
+    graph = build_graph(settings, use_llm=use_llm, checkpointer=checkpointer)
+    run_id = uuid4().hex
     if rounds <= 1 or not use_llm:
-        return await run_graph(graph, diff_text, pr_title, settings)
+        return await run_graph(graph, diff_text, pr_title, settings, thread_id=run_id)
     reports = await asyncio.gather(
-        *[run_graph(graph, diff_text, pr_title, settings) for _ in range(rounds)]
+        *[
+            run_graph(graph, diff_text, pr_title, settings, thread_id=f"{run_id}-r{i}")
+            for i in range(rounds)
+        ]
     )
     return merge_reports(
         list(reports),

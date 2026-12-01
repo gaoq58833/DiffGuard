@@ -92,6 +92,26 @@ class DatabaseConfig(BaseModel):
     store_diff: bool = True
 
 
+class CheckpointConfig(BaseModel):
+    """图执行的检查点（过程），落 PostgreSQL。
+
+    和 database 是两套东西，别混：
+      database   存「结果」——最终报告，表由 persistence.py 定义；
+      checkpoint 存「过程」——每个节点跑完的完整 state，表由 LangGraph 自带
+                 schema 建（checkpoints / checkpoint_blobs / checkpoint_writes）。
+
+    url 置空即关闭。要用 libpq 连接串（postgresql://user:pass@host:5432/db），
+    不是 SQLAlchemy 的方言串；写了 +asyncpg / +psycopg 也会被剥掉。
+    """
+
+    url: str = ""
+    # 启动时执行 saver.setup() 建表。已有表时会跳过（幂等）。
+    auto_setup: bool = True
+    pool_size: int = 5
+    # 连不上时的等待上限，避免库没起来时拖住应用启动
+    connect_timeout_seconds: int = 10
+
+
 class VerdictConfig(BaseModel):
     p1_block_threshold: int = 1  # P1 达到该数量才阻断；P0 始终一条即阻断
 
@@ -104,6 +124,7 @@ class Settings(BaseModel):
     rules: RuleConfig = Field(default_factory=RuleConfig)
     verdict: VerdictConfig = Field(default_factory=VerdictConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    checkpoint: CheckpointConfig = Field(default_factory=CheckpointConfig)
 
     def model(self, agent: str) -> ModelConfig:
         return self.models[agent]

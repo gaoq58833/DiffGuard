@@ -1,8 +1,12 @@
-# 一个 FastAPI/ASGI 应用 + 一个 MySQL，两种服务两个容器。
+# 三个容器：应用 + 业务库（MySQL，存结果）+ 检查点库（PostgreSQL，存过程）
 #   docker compose up -d --build
 #   open http://127.0.0.1:8000/
 #
 # 口令走环境变量，默认值是"能跑起来"的占位符；对外暴露前务必改成自己的。
+#
+# 两个库的宿主端口故意不是默认的 3306 / 5432：本机若已装了 MySQL 或 PostgreSQL
+# 服务，默认端口会被占，compose 会报 "port is already allocated" 起不来。
+# 容器之间仍走 3306 / 5432，这里改的只是你从宿主机连进去时用的端口。
 
 services:
   db:
@@ -20,7 +24,7 @@ services:
       - db-data:/var/lib/mysql
     # 只给宿主机排查用；真部署时把这一行删掉，让 MySQL 只在内部网络可见
     ports:
-      - "127.0.0.1:3306:3306"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-13306}:3306"
     healthcheck:
       test:
         [
@@ -32,6 +36,24 @@ services:
       retries: 20
       start_period: 30s
 
+  pg:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PG_DATABASE:-diffguard}
+      POSTGRES_USER: ${PG_USER:-diffguard}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-diffguard-insecure-change-me}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-15432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
   app:
     build:
       context: .
@@ -40,11 +62,16 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      pg:
+        condition: service_healthy
     environment:
       # 业务库：SQLAlchemy 异步方言 + utf8mb4，字符集必须显式给，否则中文与 emoji 会 1366
       DIFFGUARD__DATABASE__URL: mysql+aiomysql://${MYSQL_USER:-diffguard}:${MYSQL_PASSWORD:-diffguard-insecure-change-me}@db:3306/${MYSQL_DATABASE:-diffguard}?charset=utf8mb4
       DIFFGUARD__DATABASE__POOL_SIZE: "10"
       DIFFGUARD__DATABASE__MAX_OVERFLOW: "20"
+      # 检查点库：libpq 连接串（不是 SQLAlchemy 方言串），表由 LangGraph 自己建
+      DIFFGUARD__CHECKPOINT__URL: postgresql://${PG_USER:-diffguard}:${PG_PASSWORD:-diffguard-insecure-change-me}@pg:5432/${PG_DATABASE:-diffguard}
+      DIFFGUARD__CHECKPOINT__POOL_SIZE: "5"
       # 模型密钥由 .env 注入；没有也能起，只是退化成仅规则
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
     ports:
@@ -64,3 +91,4 @@ services:
 
 volumes:
   db-data:
+  pg-data:

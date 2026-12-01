@@ -16,6 +16,7 @@ import mimetypes
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .checkpoint import CheckpointBackend
 from .config import load_settings
 from .graph import build_graph, run_graph
 from .persistence import ReviewArchive
@@ -72,8 +74,14 @@ class ReviewRequest(BaseModel):
 async def lifespan(app: FastAPI):
     settings = load_settings()
     app.state.settings = settings
-    app.state.graph_llm = build_graph(settings, use_llm=True)
-    app.state.graph_rules = build_graph(settings, use_llm=False)
+
+    # 检查点要在编译图之前就绪：saver 是 compile 的参数，不是运行时参数
+    checkpoints = CheckpointBackend(settings.checkpoint)
+    app.state.checkpoints = checkpoints
+    await checkpoints.start()
+
+    app.state.graph_llm = build_graph(settings, use_llm=True, checkpointer=checkpoints.saver)
+    app.state.graph_rules = build_graph(settings, use_llm=False, checkpointer=checkpoints.saver)
     app.state.slots = asyncio.Semaphore(settings.service.max_concurrent_reviews)
 
     archive = ReviewArchive(settings.database)
@@ -91,6 +99,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await archive.stop()
+        await checkpoints.stop()
 
 
 # 前端选文件、前端粘贴、后端 413 三处共用同一句，避免同一个限制有三种说法。
@@ -136,6 +145,10 @@ class BodyLimitMiddleware:
         await self.app(scope, receive, send)
 
 
+# 启动入口是 `diffguard-serve`，不是 `uvicorn diffguard.app:app`：
+# uvicorn 0.54 在 Windows 上硬编码返回 ProactorEventLoop（绕过事件循环策略），
+# 而 psycopg 的异步连接不接受 Proactor，检查点会永远连不上。serve.py 里显式
+# 给 Selector，两个平台行为一致。容器里的 CMD 也走同一个入口。
 app = FastAPI(title="DiffGuard", version="0.1.0", lifespan=lifespan)
 
 # 先加、后被 CORS 包在外层：413 也要带跨域头，否则开发模式（5173 调 8000）
@@ -149,7 +162,7 @@ app.add_middleware(
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_methods=["GET", "POST"],
     allow_headers=["content-type"],
-    expose_headers=["X-Review-Id"],
+    expose_headers=["X-Review-Id", "X-Checkpoint-Thread"],
 )
 
 
@@ -157,6 +170,7 @@ app.add_middleware(
 async def health(request: Request) -> dict:
     settings = request.app.state.settings
     archive = getattr(request.app.state, "archive", None)
+    checkpoints = getattr(request.app.state, "checkpoints", None)
     return {
         "status": "ok",
         "llm_enabled": bool(settings.provider.api_key),
@@ -166,6 +180,12 @@ async def health(request: Request) -> dict:
             "enabled": bool(archive and archive.enabled),
             "dsn": _mask_dsn(settings.database.url),
             "error": getattr(request.app.state, "archive_error", None),
+        },
+        # 与 archive 分开报：一个是结果落库，一个是过程落库，可能一个通一个不通
+        "checkpoint": {
+            "enabled": bool(checkpoints and checkpoints.enabled),
+            "dsn": _mask_dsn(settings.checkpoint.url),
+            "error": getattr(checkpoints, "error", None),
         },
     }
 
@@ -231,14 +251,24 @@ async def create_review(
             detail="这批变更只有二进制文件或纯重命名，没有可审的代码行。",
         )
     try:
+        # 每次请求一条独立的检查点线程；多轮时各轮再分叉，避免三条线写同一条记录
+        thread_id = uuid4().hex
         async with request.app.state.slots:
             if rounds <= 1:
-                report = await run_graph(graph, payload.diff, payload.pr_title, settings)
+                report = await run_graph(
+                    graph, payload.diff, payload.pr_title, settings, thread_id=thread_id
+                )
             else:
                 reports = await asyncio.gather(
                     *[
-                        run_graph(graph, payload.diff, payload.pr_title, settings)
-                        for _ in range(rounds)
+                        run_graph(
+                            graph,
+                            payload.diff,
+                            payload.pr_title,
+                            settings,
+                            thread_id=f"{thread_id}-r{i}",
+                        )
+                        for i in range(rounds)
                     ]
                 )
                 report = merge_reports(
@@ -260,6 +290,9 @@ async def create_review(
     )
     if run_id:
         response.headers["X-Review-Id"] = run_id
+    # 只有真正落盘时才回这个头：没有检查点却给个线程号，会让人以为能去库里查
+    if request.app.state.checkpoints.enabled:
+        response.headers["X-Checkpoint-Thread"] = thread_id
     return report
 
 

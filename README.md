@@ -47,14 +47,18 @@ uv run diffguard review --diff tests/fixtures/sample.patch --title "feat: 按 ui
 进程退出码为 `2`。跑单测：
 
 ```powershell
-uv run pytest        # 95 passed
+uv run pytest        # 102 passed, 2 skipped（跳过的是要真 PostgreSQL 的用例）
 ```
 
 也可以起 HTTP 服务：
 
 ```powershell
-uv run uvicorn diffguard.app:app --port 8000
+uv run diffguard-serve --port 8000
 ```
+
+用 `diffguard-serve` 而不是 `uvicorn diffguard.app:app`：前者显式指定事件循环。
+uvicorn 0.54 在 Windows 上硬编码返回 `ProactorEventLoop`（绕过事件循环策略），
+而 psycopg 的异步连接不接受它——结果就是检查点永远连不上，只在日志里留一行。
 
 ```powershell
 $body = @{
@@ -73,7 +77,8 @@ Invoke-RestMethod http://127.0.0.1:8000/review -Method Post -ContentType 'applic
 | `uv run diffguard review --diff fix.patch --out review.md` | 报告写入文件 |
 | `uv run diffguard review --diff fix.patch --no-llm` | 只跑规则，不调模型 |
 | `uv run diffguard review --diff fix.patch --rounds 3` | 三轮并行后投票合并，只提稳定性（见「多轮审查」） |
-| `uv run uvicorn diffguard.app:app --port 8000` | 启动 HTTP 服务 |
+| `uv run diffguard-serve --port 8000` | 启动 HTTP 服务（容器里也是这条） |
+| `uv run uvicorn diffguard.app:app --port 8000` | 一样能起，但 Windows 上连不上检查点库 |
 
 从管道读 diff：
 
@@ -125,7 +130,7 @@ curl -sD - -o /dev/null -X POST localhost:8000/review \
 `src/diffguard/web/` 是构建好的前端产物，同一个进程直接托管，不需要单独起前端服务。
 
 ```bash
-uv run uvicorn diffguard.app:app --port 8000
+uv run diffguard-serve --port 8000
 # 打开 http://127.0.0.1:8000/
 ```
 
@@ -151,25 +156,29 @@ npm run build    # 产物写到 src/diffguard/web/，被 app.py 直接托管
 
 ## Docker 部署
 
-两个容器：`app`（FastAPI + uvicorn，ASGI）和 `db`（MySQL 8.4）。前端在镜像构建的第一阶段用 Node 编译，运行时镜像里只有 Python 与静态产物。
+三个容器：`app`（FastAPI + ASGI）、`db`（MySQL 8.4，存结果）、`pg`（PostgreSQL 16，存过程）。
+前端在镜像构建的第一阶段用 Node 编译，运行时镜像里只有 Python 与静态产物。
 
 ```bash
 # 1. 口令与密钥写进 .env（compose 会自动读）
 cat >> .env <<'EOF'
 MYSQL_ROOT_PASSWORD=换成你的
 MYSQL_PASSWORD=换成你的
+PG_PASSWORD=换成你的
 EOF
 
-# 2. 起服务
+# 2. 起服务（三个容器一起）
 docker compose up -d --build
 
 # 3. 验证
 docker compose ps                 # app 应显示 healthy
-curl -s localhost:8000/health | jq .archive
+curl -s localhost:8000/health     # 看 archive.enabled 与 checkpoint.enabled 是否都为 true
 open http://127.0.0.1:8000/
 ```
 
-`app` 的 `depends_on` 等的是 `db` 的 **healthy**，不是「容器已启动」——MySQL 首次初始化要几十秒，只等启动会连出一个「表建不进去」的假成功。
+`app` 的 `depends_on` 等的是两个库的 **healthy**，不是「容器已启动」——MySQL 首次初始化要几十秒，只等启动会连出一个「表建不进去」的假成功。
+
+**宿主端口是 13306 和 15432，不是 3306 和 5432。** 本机若已装了 MySQL 或 PostgreSQL 服务，默认端口会被占，compose 直接报 `port is already allocated` 起不来。容器之间仍走 3306/5432，改的只是你从宿主机连进去时用的端口。
 
 ### 业务库
 
@@ -197,12 +206,37 @@ open http://127.0.0.1:8000/
 
 `cryptography` 是必需依赖：MySQL 8 默认 `caching_sha2_password`，PyMySQL 在非 TLS 连接上要做 RSA 公钥交换，缺它会报 "cryptography package is required"。
 
+### 检查点库
+
+业务库存的是**结果**，PostgreSQL 存的是**过程**——图每跑完一个节点就把完整 state 写一条，用于回放某一步的中间结论、排查"为什么这条没报出来"。
+
+表不用我们建，LangGraph 自带 schema，`checkpoint.auto_setup` 为真时启动执行一次 `setup()`（幂等）：
+
+| 表 | 存什么 |
+| --- | --- |
+| `checkpoints` | 每个节点一条：当时的状态元信息、下一节点 |
+| `checkpoint_blobs` | 状态里的实际数据（serde 压缩后） |
+| `checkpoint_writes` | 各分支的写入，并行专家各写各的 |
+| `checkpoint_migrations` | LangGraph 自己的迁移版本 |
+
+两个口径值得记住（实测出来的）：
+
+- **`checkpoints` 行数 = 节点数**，一次审查 7 行；
+- **LangGraph 的 `metadata.step` = 超步数**，是 5——三个专家并行跑在同一个超步里。
+
+所以"几步"有两种答案，别混着说。
+
+线程号走响应头 `X-Checkpoint-Thread`（32 位 hex）。有它才能去库里查这一次：`select * from checkpoints where thread_id = '<thread>' order by checkpoint_id;` 没配检查点时这个头不会出现——给了线程号却查不到，比不给更误导。
+
+`serde` 显式声明了状态里的自定义类型（`Issue`、`FileDiff`、`Hunk` 等）。不声明也能跑，但每次读检查点都刷一串 `unregistered type` 警告，而且 LangGraph 说未来版本会直接拒绝。
+
 ### 生产注意
 
-- 默认口令只是「能跑起来」，对外暴露前改掉；`db` 的 `3306` 端口映射只为宿主机排查，真部署把这行删掉，MySQL 只在内部网络可见。
+- 默认口令只是「能跑起来」，对外暴露前改掉；`db` 与 `pg` 的端口映射只为宿主机排查，真部署把这两行删掉，两个库都只在内部网络可见。
 - `auto_create` 适合单副本。要扩多副本或需要回滚时，关掉它改用 Alembic 迁移。
-- 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。
-- 这套 compose 在开发机（没有 Docker）上**未实测跑通**。MySQL 相关逻辑做过方言编译校验、DDL 与 INSERT 编译检查，存档读写用真实 SQLite 跑过往返；首次 `docker compose up -d --build` 仍需自己确认一遍，重点看 `/health` 里 `archive.enabled` 是否为 `true`。
+- 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。检查点同理，连不上就退化成不带检查点，`/health` 里 `checkpoint.error` 会写明原因。
+- **已实测**：检查点在 Windows 本机的 PostgreSQL 16 上跑通——表建出来、一次审查写 7 行、`/review` 带回 `X-Checkpoint-Thread`，`pytest` 里两个真库用例即为此（`DIFFGUARD_TEST_PG_URL` 打开）。
+- **未实测**：`docker compose up` 本身。这台开发机没装 Docker，两个库都是本机原生安装的。MySQL 相关逻辑做过方言编译校验、DDL 与 INSERT 编译检查，存档读写用真实 SQLite 跑过往返；首次起来仍需确认 `/health` 里 `archive.enabled` 与 `checkpoint.enabled` 是否都为 `true`。
 
 ## MCP 工具服务
 
@@ -395,7 +429,8 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `DIFFGUARD_CONFIG` | 否 | `config/models.yaml` | 配置文件路径 |
 | `DIFFGUARD__<分组>__<字段>` | 否 | — | 覆盖任意 YAML 节点，如 `DIFFGUARD__RULES__COMPLEXITY_THRESHOLD=8` |
 | `DIFFGUARD__DATABASE__URL` | 否 | `sqlite+aiosqlite:///./data/diffguard.db` | 业务库 DSN，见下表；置空则完全不落库 |
-| `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` | 否 | 占位符 | 只给 `docker-compose.yml` 用 |
+| `DIFFGUARD__CHECKPOINT__URL` | 否 | 空（关闭） | 检查点库，libpq 串 `postgresql://…`；不是 SQLAlchemy 方言串 |
+| `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` / `PG_PASSWORD` | 否 | 占位符 | 只给 `docker-compose.yml` 用 |
 
 常用参数：
 
@@ -420,6 +455,15 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `pool_recycle_seconds` | `1800` | 连接回收，避开 MySQL 的 `wait_timeout` |
 | `echo` | `false` | 打印 SQL，排查用 |
 
+检查点参数（`checkpoint.*`）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `url` | 空（关闭） | `postgresql://user:pass@host:5432/db`；带 `+asyncpg` 之类方言后缀会被自动剥掉 |
+| `auto_setup` | `true` | 启动时执行 `saver.setup()` 建 LangGraph 自带表；幂等 |
+| `pool_size` | `5` | 连接池上限 |
+| `connect_timeout_seconds` | `10` | 连不上时的等待上限，避免拖住启动 |
+
 优先级：环境变量 > `config/models.yaml` > 代码默认值。
 
 ## 项目结构
@@ -427,8 +471,10 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 ```text
 src/diffguard/
   cli.py            命令行入口（review 子命令、退出码）
+  serve.py          服务启动器：显式指定事件循环（Windows 上必须）
   app.py            FastAPI 服务层（/health、/review、/reviews）
   persistence.py    业务库：SQLAlchemy 异步引擎 + review_runs 模型 + 存档读写
+  checkpoint.py     检查点库：LangGraph 过程状态落 PostgreSQL（可关闭）
   mcp_server.py     MCP 工具服务（4 个 tool）
   graph.py          图编排：build_graph()、run_graph()、review()
   rounds.py         多轮结果的按位置投票合并（P0/P1 并集、P2/P3 多数票）
@@ -473,6 +519,8 @@ docker-compose.yml  app + MySQL 8.4，含健康检查与启动顺序
 | 回 `422`「内容不像 unified diff」 | 贴的是源码文件，不是 git diff 的输出 | `git diff > changes.patch`，或界面上点「载入示例 diff」看正确格式 |
 | 回 `413`「超过 1 MB 上限」 | 送的是整仓 diff | 按目录或文件切：`git diff -- app/ > changes.patch`，分几次审 |
 | 选文件后提示「看着是源码文件本身」 | 选中了 `.py` / `.js` 原件（改名成 `.patch` 也一样） | 同上，要的是 diff 输出而不是源码 |
+| `/health` 里 `checkpoint.enabled` 为 `false`，`error` 含 `PoolTimeout` | 在 Windows 上用 `uvicorn diffguard.app:app` 起的服务，uvicorn 硬给了 ProactorEventLoop，psycopg 不接受 | 改用 `uv run diffguard-serve --port 8000`，它显式给 Selector 循环 |
+| 日志刷 `unregistered type ... from checkpoint` | 状态的 serde 没有该类型的允许项 | 已在内置类型上声明；新增自定义类型时补进 `checkpoint._serde()` |
 
 ## 评测
 
