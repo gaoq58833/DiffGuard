@@ -97,7 +97,7 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| `GET` | `/health` | 返回模型映射、是否启用模型、并发上限、等待上限、业务库状态 |
+| `GET` | `/health` | 返回模型映射、是否启用模型、并发上限、等待上限，以及业务库 / 检查点 / 误报记忆的启用状态与脱敏连接串 |
 | `POST` | `/review` | 提交 diff，返回与 `--json` 同构的 `ReviewReport` |
 | `POST` | `/review/{request_id}/cancel` | 取消一次正在跑的审查；找不到或已跑完回 `cancelled: false` |
 | `GET` | `/reviews` | 审查记录列表（`limit`、`offset`），只回标量列，不含报告全文 |
@@ -117,7 +117,7 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待。等待上限有两层：图本身受 `budget.task_timeout_seconds` 约束，整个请求（含排队）受 `service.review_timeout_seconds` 约束，后者自动取 `max(review_timeout_seconds, task_timeout_seconds + 30)`；任何一层到点都回 `504`，并把这次审查记为 `timeout`。
 
-`/review` 的状态码只有四种：`200` 有结论、`409` 被取消、`413`/`422` 输入不合格、`504` 超时。另外 `499` 表示客户端已经先断开，服务端停图后尝试回这条，通常发不出去。
+`/review` 的状态码：`200` 有结论、`409` 被取消、`413`/`422` 输入不合格、`499` 客户端先断开（服务端停图后尝试回这条，通常发不出去）、`504` 超时。除 `200` 外都不带报告——没有结论就是没有结论。
 
 `diff` 必须是 unified diff。解析不到任何 hunk 时接口返回 `422` 并说明原因——不这么做的话，把源码文件贴进来会得到「0 缺陷 = 通过」的假结论。只有二进制或纯重命名的 diff 同样返回 `422`。
 
@@ -276,6 +276,8 @@ open http://127.0.0.1:8000/
 
 检查点存的是**过程**，误报记忆存的是**跨审查的事实**：这套代码里哪些告警是噪音。它同样落在 PostgreSQL，但用 LangGraph 的 Store（`store` 表），与 checkpointer 的几张表互不相干。
 
+**前提：默认是关的。** `store.url` 留空时沿用 `checkpoint.url`，两者都空就等于没开——`/health` 里 `false_positive.enabled` 为 `false`，界面点「标为误报」会回 `503`。开启只有一步：在 `.env` 里配上 `DIFFGUARD__CHECKPOINT__URL`（libpq 串），重启后看到 `checkpoint.enabled` 与 `false_positive.enabled` 同时为 `true` 即生效。`docker compose` 已注入该变量，容器里默认就是开的。
+
 ```
 review_runs      结果：一次审查一行
 checkpoints      过程：一次审查 7 行，按 thread 隔离
@@ -288,6 +290,8 @@ store            事实：人工判定过的误报，不分 thread、不过期
 {"rule_id": "SQL_INJECT", "file": "app/db.py", "line_text": "cursor.execute(f\"select {x}\")",
  "start_line": 42, "note": "输入来自内部常量", "created_at": "2026-12-01T21:40:00"}
 ```
+
+按钮要求这次审查**已经入库**（响应头带 `X-Review-Id`）。位置字段一律从存档里取，不接受客户端自带，否则改了请求体就能让任意代码行被永久放过。没存档时按钮不可用——那种情况连「第几条缺陷」都没有可引用的依据。
 
 **怎么认「同一条」。** 指纹 = `sha256(规则 + 文件 + 归一化后的那一行代码)`，取前 32 位当 key：
 
@@ -311,7 +315,7 @@ store            事实：人工判定过的误报，不分 thread、不过期
 - `auto_create` 适合单副本。要扩多副本或需要回滚时，关掉它改用 Alembic 迁移。
 - 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。检查点同理，连不上就退化成不带检查点，`/health` 里 `checkpoint.error` 会写明原因。误报记忆读不到时不过滤、照常出报告，`false_positive.error` 写明原因。
 - **已实测**：检查点在 Windows 本机的 PostgreSQL 16 上跑通——表建出来、一次审查写 7 行、`/review` 带回 `X-Checkpoint-Thread`，`pytest` 里两个真库用例即为此（`DIFFGUARD_TEST_PG_URL` 打开）。误报记忆同样在本机 PG 16 上跑通完整闭环：跑一次 → 标记一条 → 再跑时该条不出现、`stats.muted_false_positives` 为 1 → 撤销 → 又出现；`store` 表的列是 `prefix / key / value / created_at / updated_at / expires_at / ttl_minutes`。
-- **未实测**：`docker compose up` 本身。这台开发机没装 Docker，两个库都是本机原生安装的。MySQL 相关逻辑做过方言编译校验、DDL 与 INSERT 编译检查，存档读写用真实 SQLite 跑过往返；首次起来仍需确认 `/health` 里 `archive.enabled` 与 `checkpoint.enabled` 是否都为 `true`。
+- **未实测**：`docker compose up` 本身。这台开发机没装 Docker，两个库都是本机原生安装的。MySQL 相关逻辑做过方言编译校验、DDL 与 INSERT 编译检查，存档读写用真实 SQLite 跑过往返；首次起来仍需确认 `/health` 里 `archive.enabled`、`checkpoint.enabled`、`false_positive.enabled` 是否都为 `true`。
 
 ## MCP 工具服务
 
