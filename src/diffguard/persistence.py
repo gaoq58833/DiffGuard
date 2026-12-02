@@ -223,26 +223,30 @@ class ReviewArchive:
         )
         return await self._insert(row)
 
-    async def save_cancelled(
+    async def save_aborted(
         self,
         *,
+        status: str,
         diff: str,
         pr_title: str,
         use_llm: bool,
         rounds: int,
         duration_ms: int,
         models: dict[str, str] | None = None,
+        error: str | None = None,
     ) -> str:
-        """用户主动取消也要留痕：没有结论，但确实跑过。
+        """没跑完的审查也要留痕：没有结论，但确实跑过。
 
-        报告存空对象、verdict 存 NULL，不伪造一份 pass。
-        存档里出现「已取消却写着放行」，比没有记录更坏。
+        status 区分三种没跑完的来由（cancelled 用户点的、abandoned 客户端断了、
+        timeout 服务端放弃的），排查时一眼能看出是谁的问题。报告存空对象、
+        verdict 存 NULL，不伪造一份 pass——存档里出现「已取消却写着放行」，
+        比没有记录更坏。
         """
         raw = diff.encode("utf-8")
         row = ReviewRun(
             id=uuid.uuid4().hex,
             pr_title=(pr_title or "")[:MAX_TITLE],
-            status="cancelled",
+            status=status,
             verdict=None,
             use_llm=use_llm,
             rounds=rounds,
@@ -257,7 +261,7 @@ class ReviewArchive:
             models=dict(models or {}),
             report={},
             diff_text=diff if self._config.store_diff else None,
-            error=None,
+            error=(error or None),
         )
         return await self._insert(row)
 

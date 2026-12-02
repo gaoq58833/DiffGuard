@@ -6,16 +6,20 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..config import Settings
+from ..falsepositives import line_index, split_muted
 from ..models import ModelFactory
 from ..prompts import load_prompt
 from ..report import decide_verdict
 from ..schemas import Issue, Severity, TraceEvent, Verdict
 from ..state import PRReviewState
+
+log = logging.getLogger("diffguard.nodes.aggregate")
 
 
 def dedupe(issues: list[Issue]) -> list[Issue]:
@@ -155,10 +159,35 @@ def _conflict_with(verdict: Verdict, text: str) -> str | None:
     return None
 
 
-def make_aggregate(settings: Settings, factory: ModelFactory | None):
+async def _drop_known_false_positives(
+    issues: list[Issue],
+    files,
+    store,
+) -> tuple[list[Issue], list[Issue]]:
+    """按误报记忆剔除已知噪音，返回（保留, 被抑制）。
+
+    放在去重之前：误报不该参与定级，也不该占「本次发现 N 条」的名额。
+    存储不可用时等同于没有记录——宁可多报，也不能因为查不到历史就少报。
+    """
+    if store is None or not issues:
+        return list(issues), []
+    try:
+        known = await store.snapshot()
+    except Exception as exc:  # 存储是附加能力，读失败不拖垮汇总
+        log.warning("读取误报记忆失败，本次不过滤：%s: %s", type(exc).__name__, exc)
+        return list(issues), []
+    if not known:
+        return list(issues), []
+    return split_muted(issues, line_index(files), known)
+
+
+def make_aggregate(settings: Settings, factory: ModelFactory | None, fp_store=None):
     async def aggregate_node(state: PRReviewState) -> dict:
         started = time.perf_counter()
-        raw = state.get("issues", [])
+        raw_all = state.get("issues", [])
+        raw, muted = await _drop_known_false_positives(
+            raw_all, state.get("files", []), fp_store
+        )
         merged, suppressed = _dedupe_with_stats(raw)
         findings, suggestions = split_by_severity(merged)
         verdict = decide_verdict(
@@ -197,7 +226,8 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
 
         elapsed = int((time.perf_counter() - started) * 1000)
         stats = {
-            "raw_issues": len(raw),
+            "raw_issues": len(raw_all),
+            "muted_false_positives": len(muted),
             "deduped_issues": len(raw) - len(merged),
             "suppressed_llm": suppressed,
             "final_issues": len(findings),
@@ -220,6 +250,19 @@ def make_aggregate(settings: Settings, factory: ModelFactory | None):
         ]
         if note:
             trace.append(TraceEvent(node="aggregate", kind=note_kind, detail=note))
+        # 被误报记忆挡掉的条目要留痕：静默少报比多报更难排查
+        if muted:
+            preview = "、".join(f"{i.rule_id}@{i.location}" for i in muted[:5])
+            trace.append(
+                TraceEvent(
+                    node="aggregate",
+                    kind="skip",
+                    detail=(
+                        f"按误报记忆跳过 {len(muted)} 条：{preview}"
+                        + ("…" if len(muted) > 5 else "")
+                    ),
+                )
+            )
 
         return {
             "final_issues": findings,

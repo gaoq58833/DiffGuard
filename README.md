@@ -22,6 +22,8 @@ DiffGuard 把这三件事拆开：规则做零成本初筛，三个专家 Agent 
 - **HTTP 服务**：与 CLI 共用同一内核，FastAPI 暴露 `/review`，图在启动时编译一次。
 - **审查记录入库**：每次审查写进业务库（MySQL / SQLite，SQLAlchemy 异步 ORM），可按时间倒序列出、按 id 取回；库连不上只降级，不影响审查返回。
 - **可中途取消**：`POST /review/{id}/cancel` 真的停掉图（连同三路专家），并发槽立刻释放；取消的那次也入库，标记 `cancelled`、不给结论。
+- **误报会被记住**：在结果页把某条标记为误报，指纹（规则 + 文件 + 归一化代码行）落进 PostgreSQL 的 LangGraph Store，下次同一处代码上的同一规则不再报；改过内容就重新报，可随时撤销。
+- **断连与超时都会停图**：关掉标签页、断网、代理掉线，服务端在 `disconnect_poll_seconds` 内发现并停掉这次审查（记 `abandoned`）；跑超过等待上限则回 `504` 并记 `timeout`。绝不让一个没人要的结果继续烧 token、占并发槽。
 - **可选多轮投票**：`--rounds 3` 并行三轮，P0/P1 取并集、P2/P3 取多数票，用于压低"同一份 diff 两次结果不一致"，默认单轮（收益实测见「多轮审查」）。
 
 ## 快速开始
@@ -48,7 +50,7 @@ uv run diffguard review --diff tests/fixtures/sample.patch --title "feat: 按 ui
 进程退出码为 `2`。跑单测：
 
 ```powershell
-uv run pytest        # 105 passed, 2 skipped（跳过的是要真 PostgreSQL 的用例）
+uv run pytest        # 121 passed, 3 skipped（跳过的是要真 PostgreSQL 的用例）
 ```
 
 也可以起 HTTP 服务：
@@ -95,11 +97,14 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| `GET` | `/health` | 返回模型映射、是否启用模型、并发上限、业务库状态 |
+| `GET` | `/health` | 返回模型映射、是否启用模型、并发上限、等待上限、业务库状态 |
 | `POST` | `/review` | 提交 diff，返回与 `--json` 同构的 `ReviewReport` |
 | `POST` | `/review/{request_id}/cancel` | 取消一次正在跑的审查；找不到或已跑完回 `cancelled: false` |
 | `GET` | `/reviews` | 审查记录列表（`limit`、`offset`），只回标量列，不含报告全文 |
 | `GET` | `/reviews/{id}` | 取回一条记录：`{meta, report, diff}`；被取消的 `report` 为 `null` |
+| `POST` | `/reviews/{id}/issues/{n}/false-positive` | 把第 n 条缺陷记为误报，body 可带 `{"note": "为什么"}` |
+| `GET` | `/false-positives` | 列出已记录的误报（含 `key`，用于撤销与排查） |
+| `DELETE` | `/false-positives/{key}` | 撤销一条误报，下次审查它会重新出现 |
 
 请求体：
 
@@ -110,7 +115,9 @@ JSON 输出字段：`verdict`（`pass` / `comment` / `block`）、`issues`（P0~
 | `use_llm` | bool | `true` | 置 `false` 只跑规则；未配密钥时自动降级 |
 | `rounds` | int | `1` | `1~3`。大于 1 时并行多轮再投票合并，只提稳定性；规则链路忽略此字段 |
 
-服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待；单次审查超过 `budget.task_timeout_seconds` 返回 `504`。
+服务启动时编译一次图，后续请求只新建状态。超过 `service.max_concurrent_reviews` 的请求排队等待。等待上限有两层：图本身受 `budget.task_timeout_seconds` 约束，整个请求（含排队）受 `service.review_timeout_seconds` 约束，后者自动取 `max(review_timeout_seconds, task_timeout_seconds + 30)`；任何一层到点都回 `504`，并把这次审查记为 `timeout`。
+
+`/review` 的状态码只有四种：`200` 有结论、`409` 被取消、`413`/`422` 输入不合格、`504` 超时。另外 `499` 表示客户端已经先断开，服务端停图后尝试回这条，通常发不出去。
 
 `diff` 必须是 unified diff。解析不到任何 hunk 时接口返回 `422` 并说明原因——不这么做的话，把源码文件贴进来会得到「0 缺陷 = 通过」的假结论。只有二进制或纯重命名的 diff 同样返回 `422`。
 
@@ -142,6 +149,23 @@ curl -s -X POST localhost:8000/review/3f2a9c8b7d6e5f403122334455667788/cancel
 - **仍然落库**，`review_runs.status` 记 `cancelled`、`verdict` 为 `NULL`、条数为 0。这样历史列表能看出「这次跑过又被放弃了」，而不是像什么都没发生。
 - **检查点留下半截快照**：图跑到哪一步就停在哪一步，PG 里能查到 `2~5` 个快照而非完整的 7 个。这是有用的痕迹，不做清理。
 - **只支持单副本**：任务表在进程内存里，多副本时取消请求落到别的实例会得到 `cancelled: false`；那种部署需要换成库里的取消标记。当前默认是单进程 4 槽。
+
+### 客户端断连与服务端超时
+
+浏览器关掉标签页不会给服务端发任何东西。只等图跑完的写法，在用户走掉之后仍然会跑到底：并发槽被占着、模型 token 照付、历史里还多一条没人看过的报告。所以 `/review` 同时盯三件事——图跑完、客户端断开、等待上限到点：
+
+| 先发生 | 服务端动作 | `/review` 返回 | 存档 `status` |
+| --- | --- | --- | --- |
+| 图跑完 | 返回报告 | `200` | `completed` |
+| 用户点了停止 | 取消图与三路专家 | `409` | `cancelled` |
+| 客户端断开 | 取消图 | `499`（多半发不出去） | `abandoned` |
+| 等待上限到点 | 取消图 | `504` | `timeout` |
+
+断连探测是轮询：每 `service.disconnect_poll_seconds`（默认 2 秒）看一眼 `request.is_disconnected()`，也就是 ASGI 队列里有没有 `http.disconnect`。请求体此时已经解析完，队列里不会再有别的消息，所以轮询不会吃掉数据。代价是发现延迟最多一个间隔——对一次要跑几秒到几分钟的审查，这个延迟可以忽略。
+
+三种中断共用一个存档口子（`archive.save_aborted`），`verdict` 为 `NULL`、报告为空对象，绝不给一个 `pass`。历史列表把它们分别显示成「已停止 / 连接中断 / 超时」，点开只有元数据，diff 仍在，换一份正确的重发即可。
+
+前端与服务端的等待口径必须一致：`/health` 报出真正生效的 `review_timeout_seconds`，前端在它之上再加 15 秒缓冲才放弃本地等待。客户端若先放弃，用户永远看不到 `504`，只会看到一条「连不上」，而服务端那件任务还在跑。前端超时后还会补发一次取消请求，作为断连探测之外的第二道。
 
 ## 网页界面
 
@@ -190,7 +214,7 @@ docker compose up -d --build
 
 # 3. 验证
 docker compose ps                 # app 应显示 healthy
-curl -s localhost:8000/health     # 看 archive.enabled 与 checkpoint.enabled 是否都为 true
+curl -s localhost:8000/health     # 看 archive.enabled / checkpoint.enabled / false_positive.enabled 是否为 true
 open http://127.0.0.1:8000/
 ```
 
@@ -248,12 +272,45 @@ open http://127.0.0.1:8000/
 
 `serde` 显式声明了状态里的自定义类型（`Issue`、`FileDiff`、`Hunk` 等）。不声明也能跑，但每次读检查点都刷一串 `unregistered type` 警告，而且 LangGraph 说未来版本会直接拒绝。
 
+### 误报记忆
+
+检查点存的是**过程**，误报记忆存的是**跨审查的事实**：这套代码里哪些告警是噪音。它同样落在 PostgreSQL，但用 LangGraph 的 Store（`store` 表），与 checkpointer 的几张表互不相干。
+
+```
+review_runs      结果：一次审查一行
+checkpoints      过程：一次审查 7 行，按 thread 隔离
+store            事实：人工判定过的误报，不分 thread、不过期
+```
+
+**记什么。** 在结果页点某条缺陷的「标为误报」，库里写下一条：
+
+```json
+{"rule_id": "SQL_INJECT", "file": "app/db.py", "line_text": "cursor.execute(f\"select {x}\")",
+ "start_line": 42, "note": "输入来自内部常量", "created_at": "2026-12-01T21:40:00"}
+```
+
+**怎么认「同一条」。** 指纹 = `sha256(规则 + 文件 + 归一化后的那一行代码)`，取前 32 位当 key：
+
+- 同一行代码在文件里挪了位置，仍算同一条——重构不该让误报复活；
+- 代码改过就不算了——改动之后可能真的成了问题，必须重报；
+- 拿不到行内容时（模型报在 hunk 之外、或存档关了 `store_diff`）退回「规则 + 文件 + 行号」，粒度粗一点，但照样生效。
+
+**什么时候生效。** 过滤在汇总节点、去重之前做，所以规则链路与模型链路都会被挡住，不会出现"规则不报了、模型还在报"。被挡掉的条数进 `stats.muted_false_positives`，并在 trace 里留一条 `kind=skip` 的记录——静默少报比多报更难排查。
+
+**读多少。** 一次审查只读一次库（默认 30 秒进程内缓存，`store.cache_ttl_seconds` 可调）。几十条 issue 逐条去查是最坏的写法；误报是人工低频操作，几十秒的延迟换一次查询很划算。
+
+**降级。** 库连不上时只记 `error`，审查照常返回、只不过不过滤。这与检查点、业务库是同一个原则：附加能力出问题，不能让人连报告都拿不到。
+
+**撤销。** `DELETE /false-positives/{key}`，下次审查它会重新出现。键来自 `GET /false-positives` 的 `key` 字段。
+
+**已知边界。** 请求里没有仓库标识（只有 diff 和标题），所以误报是全局生效的：同一条规则命中在另一个仓库的同一个文件路径、同样的代码行上，也会被一起挡掉。要按仓库隔离，得先让客户端传 repo。
+
 ### 生产注意
 
 - 默认口令只是「能跑起来」，对外暴露前改掉；`db` 与 `pg` 的端口映射只为宿主机排查，真部署把这两行删掉，两个库都只在内部网络可见。
 - `auto_create` 适合单副本。要扩多副本或需要回滚时，关掉它改用 Alembic 迁移。
-- 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。检查点同理，连不上就退化成不带检查点，`/health` 里 `checkpoint.error` 会写明原因。
-- **已实测**：检查点在 Windows 本机的 PostgreSQL 16 上跑通——表建出来、一次审查写 7 行、`/review` 带回 `X-Checkpoint-Thread`，`pytest` 里两个真库用例即为此（`DIFFGUARD_TEST_PG_URL` 打开）。
+- 存档失败不会影响审查：连不上库时 `/review` 仍返回 200，只是没有 `X-Review-Id`，`/reviews` 回 503 并给出原因。检查点同理，连不上就退化成不带检查点，`/health` 里 `checkpoint.error` 会写明原因。误报记忆读不到时不过滤、照常出报告，`false_positive.error` 写明原因。
+- **已实测**：检查点在 Windows 本机的 PostgreSQL 16 上跑通——表建出来、一次审查写 7 行、`/review` 带回 `X-Checkpoint-Thread`，`pytest` 里两个真库用例即为此（`DIFFGUARD_TEST_PG_URL` 打开）。误报记忆同样在本机 PG 16 上跑通完整闭环：跑一次 → 标记一条 → 再跑时该条不出现、`stats.muted_false_positives` 为 1 → 撤销 → 又出现；`store` 表的列是 `prefix / key / value / created_at / updated_at / expires_at / ttl_minutes`。
 - **未实测**：`docker compose up` 本身。这台开发机没装 Docker，两个库都是本机原生安装的。MySQL 相关逻辑做过方言编译校验、DDL 与 INSERT 编译检查，存档读写用真实 SQLite 跑过往返；首次起来仍需确认 `/health` 里 `archive.enabled` 与 `checkpoint.enabled` 是否都为 `true`。
 
 ## MCP 工具服务
@@ -448,6 +505,7 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `DIFFGUARD__<分组>__<字段>` | 否 | — | 覆盖任意 YAML 节点，如 `DIFFGUARD__RULES__COMPLEXITY_THRESHOLD=8` |
 | `DIFFGUARD__DATABASE__URL` | 否 | `sqlite+aiosqlite:///./data/diffguard.db` | 业务库 DSN，见下表；置空则完全不落库 |
 | `DIFFGUARD__CHECKPOINT__URL` | 否 | 空（关闭） | 检查点库，libpq 串 `postgresql://…`；不是 SQLAlchemy 方言串 |
+| `DIFFGUARD__STORE__URL` | 否 | 空（沿用 `CHECKPOINT__URL`） | 误报记忆库；留空即与检查点同库不同表，一般不用单独配 |
 | `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` / `PG_PASSWORD` | 否 | 占位符 | 只给 `docker-compose.yml` 用 |
 
 常用参数：
@@ -455,8 +513,10 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `budget.per_agent_context_tokens` | `8000` | 单个专家的上下文上限，超出即裁剪代码块 |
-| `budget.task_timeout_seconds` | `300` | 任务超时（秒），超时服务层返回 504 |
+| `budget.task_timeout_seconds` | `300` | 单个图的运行上限（秒），到点回 `504` |
 | `service.max_concurrent_reviews` | `4` | 服务层同时运行的审查数，超出排队 |
+| `service.review_timeout_seconds` | `300` | 整个请求的等待上限（含排队）；实际生效值取它与 `task_timeout_seconds + 30` 的较大者 |
+| `service.disconnect_poll_seconds` | `2` | 客户端断开的探测间隔；越小发现越快，代价是更多空转 |
 | `rules.complexity_threshold` | `10` | 圈复杂度阈值 |
 | `rules.target_line_only` | `true` | 只对新增行报问题；设为 `false` 时连上下文行一起报 |
 | `rules.skip_paths` | 见 `config/models.yaml` | 不参与规则初筛的路径 glob（`*.min.js`、`*.lock`、`*/dist/*` 等） |
@@ -482,6 +542,16 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 | `pool_size` | `5` | 连接池上限 |
 | `connect_timeout_seconds` | `10` | 连不上时的等待上限，避免拖住启动 |
 
+误报记忆参数（`store.*`）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `url` | 空（沿用 `checkpoint.url`） | 与检查点同库不同表；单独配才需要填 |
+| `auto_setup` | `true` | 启动时执行 `store.setup()` 建表；幂等 |
+| `pool_size` | `3` | 连接池上限 |
+| `connect_timeout_seconds` | `10` | 连不上时的等待上限 |
+| `cache_ttl_seconds` | `30` | 指纹快照的进程内缓存；填 `0` 表示每次审查都读库 |
+
 优先级：环境变量 > `config/models.yaml` > 代码默认值。
 
 ## 项目结构
@@ -490,9 +560,10 @@ style     STY_LLM_FINDING            app/notify.py:12   ← 同上
 src/diffguard/
   cli.py            命令行入口（review 子命令、退出码）
   serve.py          服务启动器：显式指定事件循环（Windows 上必须）
-  app.py            FastAPI 服务层（/health、/review、/reviews）
+  app.py            FastAPI 服务层（/health、/review、/reviews、/false-positives）
   persistence.py    业务库：SQLAlchemy 异步引擎 + review_runs 模型 + 存档读写
   checkpoint.py     检查点库：LangGraph 过程状态落 PostgreSQL（可关闭）
+  falsepositives.py 误报记忆：LangGraph Store + 指纹计算与过滤（可关闭）
   mcp_server.py     MCP 工具服务（4 个 tool）
   graph.py          图编排：build_graph()、run_graph()、review()
   rounds.py         多轮结果的按位置投票合并（P0/P1 并集、P2/P3 多数票）

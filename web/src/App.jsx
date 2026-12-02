@@ -7,6 +7,7 @@ import RecentRuns from "./components/RecentRuns.jsx";
 import ResultSheet from "./components/ResultSheet.jsx";
 import {
   cancelReview,
+  clientTimeoutFor,
   fetchHealth,
   listReviews,
   loadReview,
@@ -24,10 +25,10 @@ import {
 } from "./lib/store.js";
 
 const HINTS = {
-  network: "确认 uvicorn 已启动在 8000 端口；开发模式下检查 Vite 代理是否指向它。",
-  timeout: "把 diff 缩到单个文件，或先切到「仅规则」看规则命中的那部分。",
+  network: "确认服务已启动在 8000 端口；开发模式下检查 Vite 代理是否指向它。",
+  timeout: "先切到「仅规则」看规则命中的那部分，或把 diff 缩到单个文件再跑。",
   http: "diff 需要是 unified 格式：包含 --- / +++ 与 @@ 行。",
-  abort: "请求被中断。重试一次，或先跑仅规则。",
+  abort: "页面跳转或断网会打断等待。重新发起一次即可，服务端那次会被记为中断。",
 };
 
 export default function App() {
@@ -45,6 +46,8 @@ export default function App() {
   const [opening, setOpening] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopped, setStopped] = useState(false);
+  // 等待时长跟着服务端的墙钟上限走，多留一段缓冲让它先回 504
+  const [reviewTimeoutMs, setReviewTimeoutMs] = useState(() => clientTimeoutFor());
   const abortRef = useRef(null);
   const requestIdRef = useRef(null);
 
@@ -71,6 +74,7 @@ export default function App() {
     fetchHealth()
       .then((data) => {
         setHealth(data);
+        setReviewTimeoutMs(clientTimeoutFor(data.review_timeout_seconds));
         if (!data.llm_enabled) setMode("rules");
       })
       .catch(() => setHealth({ error: true }));
@@ -124,7 +128,14 @@ export default function App() {
 
     try {
       const { review, runId } = await runReview(
-        { diff: draft.diff, title: draft.title, useLlm: mode === "llm", rounds, requestId },
+        {
+          diff: draft.diff,
+          title: draft.title,
+          useLlm: mode === "llm",
+          rounds,
+          requestId,
+          timeoutMs: reviewTimeoutMs,
+        },
         controller.signal,
       );
       const nextMeta = {
@@ -153,11 +164,17 @@ export default function App() {
         refreshRecent();
         return;
       }
+      // 客户端先放弃时，浏览器不一定真的把连接关掉。补一次取消请求，
+      // 免得服务端把这次审查跑到底，再存一条没人看过的报告。
+      // 服务端也有断连探测兜底，这里是第二道。
+      if (kind === "timeout" || kind === "abort") {
+        cancelReview(requestIdRef.current).catch(() => {});
+      }
       setError({ message: err.message || "审查失败。", hint: HINTS[kind] || "", status: err.status });
       setPhase("error");
       setStopping(false);
     }
-  }, [draft, mode, phase, rounds]);
+  }, [draft, mode, phase, rounds, reviewTimeoutMs]);
 
   /** 停止一次跑到一半的审查。不 abort fetch：等 /review 自己回 409，
    *  这样「界面已停、服务端还在写」这种分叉不会出现。 */
@@ -298,6 +315,7 @@ export default function App() {
                   mode={mode}
                   onStop={stop}
                   stopping={stopping}
+                  timeoutMs={reviewTimeoutMs}
                 />
               ) : null}
 

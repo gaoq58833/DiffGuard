@@ -617,6 +617,10 @@ textarea {
   background: var(--pencil-wash);
 }
 
+.findings tbody tr[data-muted="true"] td {
+  opacity: 0.55;
+}
+
 .findings tbody tr:last-child td {
   border-bottom: 0;
 }

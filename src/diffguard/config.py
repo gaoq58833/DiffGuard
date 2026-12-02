@@ -46,6 +46,32 @@ class BudgetConfig(BaseModel):
 
 class ServiceConfig(BaseModel):
     max_concurrent_reviews: int = 4
+    # 单次审查的墙钟上限。超过就取消图并回 504，不让一个卡住的模型调用
+    # 无限期占着并发槽。前端用同一个数（带缓冲）决定自己等多久。
+    review_timeout_seconds: float = Field(default=300.0, gt=0)
+    # 客户端断开的探测间隔。关标签页、断网、代理掉线时，服务端不会收到任何
+    # 通知；只能定期看一眼连接还在不在，否则图会继续跑完并且白烧 token。
+    disconnect_poll_seconds: float = Field(default=2.0, gt=0)
+
+
+class StoreConfig(BaseModel):
+    """LangGraph 长期记忆（Store），落 PostgreSQL。
+
+    与 checkpoint 的区别不是「存哪」而是「存什么」：
+      checkpoint  按 thread 存过程，一次审查一条线，跑完就不再变；
+      store       不分 thread，存跨审查的事实（例如判定过的误报），
+                  下一次审查要读它。
+
+    表由 LangGraph 建（`store`），不自建字段。url 为空时沿用 checkpoint.url
+    —— 同一个库、同一个连接串，只是两套表，没必要让部署方配两遍。
+    """
+
+    url: str = ""
+    auto_setup: bool = True
+    pool_size: int = 3
+    connect_timeout_seconds: int = 10
+    # 指纹快照的进程内缓存秒数。填 0 表示每次审查都重新读库。
+    cache_ttl_seconds: float = 30.0
 
 
 class RuleConfig(BaseModel):
@@ -125,6 +151,7 @@ class Settings(BaseModel):
     verdict: VerdictConfig = Field(default_factory=VerdictConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     checkpoint: CheckpointConfig = Field(default_factory=CheckpointConfig)
+    store: StoreConfig = Field(default_factory=StoreConfig)
 
     def model(self, agent: str) -> ModelConfig:
         return self.models[agent]

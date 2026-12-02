@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { markFalsePositive } from "../lib/api.js";
 import { parseDiff } from "../lib/diff.js";
 import { loadChecks, saveChecks } from "../lib/store.js";
 import CodePlate from "./CodePlate.jsx";
@@ -18,10 +19,27 @@ export default function ResultSheet({ report, meta, diff, health }) {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const reportKey = meta.at || "current";
   const [checked, setChecked] = useState(() => loadChecks(reportKey));
+  // 本次已经标过的误报（按 issue 下标）。服务端下次才会过滤，
+  // 所以这里只做「已记住」的即时反馈，不从列表里删——删掉会让人以为报告变了。
+  const [muted, setMuted] = useState(() => new Set());
+  const [muteError, setMuteError] = useState(null);
+  const runId = meta?.runId || null;
 
   useEffect(() => {
     setChecked(loadChecks(reportKey));
+    setMuted(new Set());
+    setMuteError(null);
   }, [reportKey]);
+
+  async function mute(index) {
+    setMuteError(null);
+    try {
+      await markFalsePositive(runId, index);
+      setMuted((prev) => new Set(prev).add(index));
+    } catch (err) {
+      setMuteError(err.message || "标记失败。");
+    }
+  }
 
   function toggle(ref) {
     setChecked((prev) => {
@@ -107,6 +125,10 @@ export default function ResultSheet({ report, meta, diff, health }) {
           suppressed={stats.suppressed_llm ?? 0}
           checked={checked}
           onToggle={toggle}
+          muted={muted}
+          onMute={mute}
+          canMute={Boolean(runId)}
+          muteError={muteError}
         />
       </section>
 

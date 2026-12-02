@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 const NODES = ["解析 diff", "静态初筛", "派发专家", "汇总定级"];
 
-export default function Progress({ startedAt, rounds, mode, onStop, stopping }) {
+export default function Progress({ startedAt, rounds, mode, onStop, stopping, timeoutMs }) {
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -40,7 +40,10 @@ export default function Progress({ startedAt, rounds, mode, onStop, stopping }) 
         <button type="button" className="ghost" onClick={onStop} disabled={stopping}>
           {stopping ? "正在停止…" : "停止这次审查"}
         </button>
-        <span className="ref">停的是这次审查，输入框里的 diff 不动</span>
+        <span className="ref">
+          停的是这次审查，输入框里的 diff 不动
+          {timeoutMs ? ` · 超过 ${Math.round(timeoutMs / 1000)} 秒未完成会自动停止` : ""}
+        </span>
       </div>
     </section>
   );

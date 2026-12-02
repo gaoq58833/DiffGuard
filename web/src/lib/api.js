@@ -1,6 +1,19 @@
 /** 接口层：只做请求与错误归一化，任何展示文案留在组件里。 */
 
-const TIMEOUT_MS = 120_000;
+/** 服务端默认 300 秒；客户端一律比它多等一会儿。
+ *
+ *  客户端先放弃的话，用户永远看不到服务端的 504，只会看到一条「连不上」，
+ *  而服务端那件任务还在跑、还在烧 token。所以等待时长以 /health 报的
+ *  review_timeout_seconds 为准，再加一段缓冲。
+ */
+const FALLBACK_TIMEOUT_MS = 315_000;
+const TIMEOUT_GRACE_MS = 15_000;
+
+export function clientTimeoutFor(serverSeconds) {
+  const seconds = Number(serverSeconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return FALLBACK_TIMEOUT_MS;
+  return Math.round(seconds * 1000) + TIMEOUT_GRACE_MS;
+}
 
 export class ReviewError extends Error {
   constructor(message, { kind = "request", status = 0 } = {}) {
@@ -29,9 +42,16 @@ export async function fetchHealth() {
   return res.json();
 }
 
-export async function runReview({ diff, title, useLlm, rounds, requestId }, signal) {
+export async function runReview(
+  { diff, title, useLlm, rounds, requestId, timeoutMs = FALLBACK_TIMEOUT_MS },
+  signal,
+) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let gaveUp = false;
+  const timer = setTimeout(() => {
+    gaveUp = true;
+    controller.abort();
+  }, timeoutMs);
   if (signal) signal.addEventListener("abort", () => controller.abort(), { once: true });
 
   try {
@@ -78,7 +98,14 @@ export async function runReview({ diff, title, useLlm, rounds, requestId }, sign
   } catch (err) {
     if (err instanceof ReviewError) throw err;
     if (err.name === "AbortError") {
-      throw new ReviewError("请求被中断或等待过久，已停止。检查服务是否还在运行。", { kind: "abort" });
+      if (gaveUp) {
+        throw new ReviewError(
+          `本地等待已超过 ${Math.round(timeoutMs / 1000)} 秒，不再等这次响应。` +
+            "服务端可能仍在跑：刷新后到「最近审查」看它是完成了还是被记为中断。",
+          { kind: "timeout" },
+        );
+      }
+      throw new ReviewError("等待被打断：页面跳转或网络断开了这次请求。", { kind: "abort" });
     }
     throw new ReviewError(
       "连不上审查服务。确认 uvicorn 已启动在 8000 端口，或开发模式下 Vite 代理是否生效。",
@@ -118,6 +145,40 @@ export async function cancelReview(requestId) {
   if (!res.ok) throw new ReviewError("取消请求没有送达服务端。", { kind: "network", status: res.status });
   const body = await res.json();
   return Boolean(body.cancelled);
+}
+
+/** 把某次审查的第 index 条缺陷记为误报。
+ *
+ *  按 index 定位而不是传规则名与行号：位置字段由服务端从存档里取，
+ *  客户端伪造不了。下次同类命中（同规则 + 同文件 + 同一行代码）不再报。
+ */
+export async function markFalsePositive(runId, index, note = "") {
+  if (!runId) {
+    throw new ReviewError("这条结果没有入库，标不了误报。重新发起一次审查即可。", {
+      kind: "http",
+    });
+  }
+  const res = await fetch(
+    `/reviews/${encodeURIComponent(runId)}/issues/${index}/false-positive`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ note }),
+    },
+  );
+  if (!res.ok) {
+    let detail = null;
+    try {
+      detail = (await res.json()).detail;
+    } catch {
+      /* 非 JSON 错误体，按状态码说话 */
+    }
+    throw new ReviewError(detailToMessage(detail) || `标记失败（HTTP ${res.status}）。`, {
+      kind: "http",
+      status: res.status,
+    });
+  }
+  return res.json();
 }
 
 /** 历史列表。库没启用时返回空数组，界面不显示这一块。 */

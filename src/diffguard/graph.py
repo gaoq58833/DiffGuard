@@ -30,7 +30,15 @@ EXPERT_AGENTS = ("security", "style", "perf")
 EXPERT_NODES = tuple(f"{agent}_agent" for agent in EXPERT_AGENTS)
 
 
-def build_graph(settings: Settings, *, use_llm: bool = True, checkpointer=None):
+def build_graph(
+    settings: Settings, *, use_llm: bool = True, checkpointer=None, fp_store=None
+):
+    """编译一次、复用。
+
+    fp_store 是误报记忆（LangGraph Store）。传 None 时汇总节点不做过滤，
+    规则链路与模型链路都一样——过滤发生在汇总，不在各路扫描里，
+    否则同一份误报会被两支专家重复报出来。
+    """
     factory = ModelFactory(settings) if use_llm else None
 
     graph = StateGraph(PRReviewState)
@@ -39,7 +47,7 @@ def build_graph(settings: Settings, *, use_llm: bool = True, checkpointer=None):
     graph.add_node("supervisor", supervisor_node)
     for agent in EXPERT_AGENTS:
         graph.add_node(f"{agent}_agent", make_expert_node(agent, settings, factory))
-    graph.add_node("aggregate", make_aggregate(settings, factory))
+    graph.add_node("aggregate", make_aggregate(settings, factory, fp_store))
 
     graph.add_edge(START, "parse_diff")
     graph.add_edge("parse_diff", "static_scan")
@@ -104,6 +112,7 @@ async def review(
     use_llm: bool = True,
     rounds: int = 1,
     checkpointer=None,
+    fp_store=None,
 ) -> ReviewReport:
     """入口。rounds>1 时并行跑多轮并按位置投票合并。
 
@@ -115,7 +124,9 @@ async def review(
     否则三个协程会往同一条检查点记录上叠，状态互相覆盖。
     """
     settings = settings or load_settings()
-    graph = build_graph(settings, use_llm=use_llm, checkpointer=checkpointer)
+    graph = build_graph(
+        settings, use_llm=use_llm, checkpointer=checkpointer, fp_store=fp_store
+    )
     run_id = uuid4().hex
     if rounds <= 1 or not use_llm:
         return await run_graph(graph, diff_text, pr_title, settings, thread_id=run_id)

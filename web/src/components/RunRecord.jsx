@@ -44,6 +44,9 @@ export default function RunRecord({ report, meta, health }) {
           <dd>
             {stats.raw_issues ?? "—"}
             <small> / {stats.deduped_issues ?? 0}</small>
+            {stats.muted_false_positives > 0 ? (
+              <small> · 误报 {stats.muted_false_positives}</small>
+            ) : null}
           </dd>
         </div>
         <div>

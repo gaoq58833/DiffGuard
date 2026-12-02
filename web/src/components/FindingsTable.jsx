@@ -23,6 +23,10 @@ export default function FindingsTable({
   suppressed,
   checked,
   onToggle,
+  muted,
+  onMute,
+  canMute,
+  muteError,
 }) {
   if (!issues.length) {
     return (
@@ -61,8 +65,14 @@ export default function FindingsTable({
             const ref = refs[i];
             const active = activeRef === ref;
             const isChecked = checked.has(ref);
+            const isMuted = muted ? muted.has(i) : false;
             return (
-              <tr key={`${issue.file}-${issue.start_line}-${issue.rule_id}-${i}`} data-active={active ? "true" : undefined} style={{ "--i": i }}>
+              <tr
+                key={`${issue.file}-${issue.start_line}-${issue.rule_id}-${i}`}
+                data-active={active ? "true" : undefined}
+                data-muted={isMuted ? "true" : undefined}
+                style={{ "--i": i }}
+              >
                 <td className="tick">
                   <button
                     type="button"
@@ -88,6 +98,22 @@ export default function FindingsTable({
                   <button type="button" className="jump inline-jump" onClick={() => onFocus(issue, ref)}>
                     查看原文
                   </button>
+                  <button
+                    type="button"
+                    className="jump"
+                    style={{ marginLeft: 10 }}
+                    onClick={() => onMute?.(i)}
+                    disabled={!canMute || isMuted}
+                    title={
+                      isMuted
+                        ? "已记住：下次同类命中不再报"
+                        : canMute
+                          ? "判定为误报：下次同一处代码上的同一规则不再报"
+                          : "这条结果没有入库，标不了误报"
+                    }
+                  >
+                    {isMuted ? "已记为误报" : "标为误报"}
+                  </button>
                 </td>
                 <td className="src-col">
                   <span className="src-kind">{issue.source === "llm" ? "模型" : "规则"}</span>
@@ -104,6 +130,11 @@ export default function FindingsTable({
       {suppressed > 0 ? (
         <p className="ref" style={{ marginTop: 8 }}>
           另有 {suppressed} 条模型发现落在规则已命中的同一行，未重复计入。
+        </p>
+      ) : null}
+      {muteError ? (
+        <p className="ref" style={{ marginTop: 8 }} role="status">
+          标记误报失败：{muteError}
         </p>
       ) : null}
     </>
